@@ -1,0 +1,3 @@
+# tagpipe-core
+
+@AGENTS.md

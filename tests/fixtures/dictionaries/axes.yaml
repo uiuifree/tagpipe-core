@@ -1,0 +1,11 @@
+# テスト用の軸定義(§4.0 のスキーマ実例。業界非依存のサンプル)
+axes:
+  - id: role
+    selection: top_n
+    max_count: 2
+    min_confidence: 0.7
+    collect_unmatched: true
+    unmatched_suffixes: [員, スタッフ]
+  - id: venue
+    selection: threshold
+    min_confidence: 0.7

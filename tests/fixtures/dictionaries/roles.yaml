@@ -1,0 +1,16 @@
+# テスト用のタグ定義(axis: role)
+- id: engineer
+  label: エンジニア
+  synonyms:
+    - {surface: エンジニア, id: r_001}
+    - {surface: 技師, id: r_002}
+- id: manager
+  label: マネジャー
+  synonyms:
+    - {surface: マネジャー, id: r_010}
+    - {surface: マネージャー, id: r_011}
+- id: assistant
+  label: アシスタント
+  synonyms:
+    - {surface: アシスタント, id: r_020}
+    - {surface: 助手, id: r_021, enabled: false}

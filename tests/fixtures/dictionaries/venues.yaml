@@ -1,0 +1,15 @@
+# テスト用のタグ定義(axis: venue)
+- id: office
+  label: オフィス
+  synonyms:
+    - {surface: オフィス, id: v_001}
+    - {surface: 事務所, id: v_002}
+- id: factory
+  label: 工場
+  synonyms:
+    - {surface: 工場, id: v_010}
+- id: home
+  label: 在宅
+  min_confidence: 0.95
+  synonyms:
+    - {surface: 在宅勤務, id: v_020}

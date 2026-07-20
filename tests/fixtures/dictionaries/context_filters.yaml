@@ -1,0 +1,8 @@
+# テスト用の文脈フィルタ(§4.4)
+- id: ctx_negation
+  patterns: [ではありません, ご遠慮]
+  action: reject
+- id: ctx_welcome
+  patterns: [歓迎]
+  action: penalize
+  applies_to: [role]

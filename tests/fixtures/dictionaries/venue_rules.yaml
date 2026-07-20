@@ -1,0 +1,4 @@
+# テスト用の rule 型タグ(axis: venue)。ファクトは呼び出し側が渡す
+- id: v_large
+  label: 大規模拠点
+  rule: headcount >= 100

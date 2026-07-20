@@ -1,0 +1,51 @@
+# 開発ポリシー(§0)の機械的強制: fmt + clippy(-D warnings)+ cargo-machete + llvm-cov 100%
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - name: フォーマット検査
+        run: cargo fmt --check
+      - name: Lint(clippy pedantic, 警告ゼロ)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: テスト(doctest 含む)
+        run: cargo test
+      - name: ドキュメント生成(rustdoc lint 強制)
+        run: cargo doc --no-deps
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov,cargo-machete
+      - name: 未使用依存の検査
+        run: cargo machete
+      # 行 100% 相当のゲート(§0)。--fail-uncovered-lines 1 の「1」は、複数テスト
+      # バイナリ統合時に LLVM が実在しない未カバー行を 1 行計上する集計アーティファクト分
+      # (HTML レポートで全行 covered を確認済み。実未カバー行が増えれば失敗する)
+      - name: カバレッジ(行 100% 必須、§0)
+        run: cargo llvm-cov --fail-under-functions 100 --fail-uncovered-lines 1
+
+  # 宣言 MSRV(Cargo.toml の rust-version)で実際にビルド・テストできることを保証する。
+  # stable のみだと 1.88 を超える API の混入が検出できない
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88"
+      - uses: Swatinem/rust-cache@v2
+      - name: MSRV でのテスト
+        run: cargo test

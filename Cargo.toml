@@ -1,0 +1,48 @@
+[package]
+name = "tagpipe-core"
+# crates.io 検索・SEO 向けに英語で記述(日本語の概要は README.ja.md)
+description = "Dictionary-based, explainable / auditable tagging & attribute-extraction pipeline engine with Japanese text normalization"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/uiuifree/tagpipe-core"
+documentation = "https://docs.rs/tagpipe-core"
+keywords = ["tagging", "aho-corasick", "japanese", "extraction", "dictionary"]
+categories = ["text-processing", "internationalization"]
+exclude = [".github/", ".idea/"]
+
+[dependencies]
+# §7 技術選定で確定した依存のみ。追加時は PR で理由を明記すること(依存最小主義)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+thiserror = "2"
+daachorse = "1"
+chrono = { version = "0.4", features = ["serde"] }
+# NFKC 正規化(§5.2 手順1)に必須。標準ライブラリに NFKC がないため採用(小型・事実上の標準)
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+# テスト専用(§8)。本体には入れない
+proptest = "1"
+insta = "1"
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+dead_code = "deny"
+unused = { level = "deny", priority = -1 }
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+# モジュール名を含む型名(normalize::NormalizeChain 等)は可読性優先で許容
+module_name_repetitions = "allow"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
