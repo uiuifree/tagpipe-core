@@ -55,7 +55,7 @@ cargo doc --no-deps                          # rustdoc(broken link は deny)
 | `src/extract/` | daachorse 統合オートマトン、軸内 leftmost-longest |
 | `src/score/` | top_n / threshold 選抜、文脈フィルタ適用(context.rs)。基礎点は呼び出し側宣言 |
 | `src/audit/` | explain レポート型(全ヒット・rule 評価の判定内訳) |
-| `src/queue/` | 未マッチ候補の収集・集計 CSV・reprocess(§5.7) |
+| `src/queue/` | 未マッチ候補の収集・集計 CSV・reprocess |
 | `src/extract/rule_engine.rs` | rule 式評価器(比較 + 四則演算のみ、Facts は呼び出し側供給) |
 | `src/publish/` | JSONL 出力、pipeline_version(FNV-1a 辞書ハッシュ) |
 | `src/pipeline.rs` | 上記の組み立て(Normalize → Extract → Score) |

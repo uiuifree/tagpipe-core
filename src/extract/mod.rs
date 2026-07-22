@@ -1,4 +1,4 @@
-//! Aho-Corasick 辞書マッチ(§5.3)。
+//! Aho-Corasick 辞書マッチ。
 //!
 //! 全軸・全タグのパターンを 1 つのオートマトンに統合し(パターン値 → 軸のルックアップ表で区別)、
 //! 照合結果は軸ごとに leftmost-longest で解決する。これにより:
@@ -75,12 +75,12 @@ struct Target {
 /// 軸内の解決前ヒット一覧(span と付与先の組)。
 type SpannedTargets<'a> = Vec<((usize, usize), &'a Target)>;
 
-/// 辞書マッチャ。起動時に辞書から構築する(§5.3)。
+/// 辞書マッチャ。起動時に辞書から構築する。
 pub struct Matcher {
     pma: CharwiseDoubleArrayAhoCorasick<u32>,
     /// パターン値 → 付与先一覧(同一表層が複数軸に登録されている場合は複数)。
     targets: Vec<Vec<Target>>,
-    /// 軸 → 登録済み(正規化後)表層集合。未マッチ候補収集の既知語除外に使う(§5.4)。
+    /// 軸 → 登録済み(正規化後)表層集合。未マッチ候補収集の既知語除外に使う。
     surfaces_by_axis: BTreeMap<AxisId, std::collections::BTreeSet<String>>,
 }
 

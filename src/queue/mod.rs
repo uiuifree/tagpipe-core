@@ -1,12 +1,12 @@
-//! 未マッチ表現の収集・集計と再処理(§5.4, §5.7)。
+//! 未マッチ表現の収集・集計と再処理。
 //!
 //! - 収集: `collect_unmatched: true` の軸で 1 件も付与されなかったレコードから、
 //!   `unmatched_suffixes` に基づく候補表現を拾う(パイプラインが
 //!   [`crate::models::ExtractedJob::unmatched`] に格納する)。
 //!   形態素解析(Sudachi)導入までは「漢字・カタカナの連続 + サフィックス」の
 //!   ヒューリスティックで代替する。
-//! - 集計: 候補表現を頻度順に集計し、人手確認用の CSV を出力する(§5.7)。
-//! - 再処理: 旧 `pipeline_version` のレコードだけを現行パイプラインで処理し直す(§5.7)。
+//! - 集計: 候補表現を頻度順に集計し、人手確認用の CSV を出力する。
+//! - 再処理: 旧 `pipeline_version` のレコードだけを現行パイプラインで処理し直す。
 
 use crate::error::PublishError;
 use crate::extract::rule_engine::Facts;
@@ -67,7 +67,7 @@ pub fn aggregate_unmatched<'a>(
     aggregated
 }
 
-/// 集計結果を人手確認用 CSV(`expression,count`)で書き出す(§5.7)。
+/// 集計結果を人手確認用 CSV(`expression,count`)で書き出す。
 /// 候補表現は漢字・カタカナのみで構成されるため、CSV エスケープは不要。
 ///
 /// # Errors
@@ -84,7 +84,7 @@ pub fn write_unmatched_report<W: Write>(
     Ok(())
 }
 
-/// 旧 `pipeline_version` のレコードだけを現行パイプラインで処理し直す(§5.7)。
+/// 旧 `pipeline_version` のレコードだけを現行パイプラインで処理し直す。
 /// 現行バージョンのレコードはそのまま返す。
 ///
 /// `facts_for` は rule 型タグ用のファクトをレコードごとに引き直すためのフック

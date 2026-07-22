@@ -1,4 +1,4 @@
-# テスト用の文脈フィルタ(§4.4)
+# テスト用の文脈フィルタ
 - id: ctx_negation
   patterns: [ではありません, ご遠慮]
   action: reject

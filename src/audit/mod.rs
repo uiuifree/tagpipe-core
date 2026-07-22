@@ -1,4 +1,4 @@
-//! 監査・検証(§5.8 の一部)。
+//! 監査・検証(一部)。
 //!
 //! [`ExplainReport`] は「どのルールが・どの文章のどこに一致し・どう判定されたか」を
 //! 全ヒット(棄却されたものを含む)について可視化する。辞書の移行検証・誤爆調査で、
@@ -24,7 +24,7 @@ pub struct ExplainReport {
     pub fields: Vec<FieldExplain>,
     /// rule 型タグの評価内訳(発火しなかったものを含む)。
     pub rules: Vec<RuleExplain>,
-    /// 未マッチ候補表現(`collect_unmatched` 軸、§5.4)。
+    /// 未マッチ候補表現(`collect_unmatched` 軸)。
     pub unmatched: Vec<String>,
     /// 辞書・コードのバージョン。
     pub pipeline_version: String,
@@ -59,7 +59,7 @@ pub enum RuleOutcome {
     BelowThreshold,
     /// 条件が成立しなかった(式が false)。
     NotSatisfied,
-    /// 判定不能(ファクト不足・非有限値)。付与しない(§5.3 推測禁止)。
+    /// 判定不能(ファクト不足・非有限値)。付与しない(推測禁止)。
     Unevaluable,
 }
 
@@ -89,9 +89,9 @@ pub struct HitExplain {
     pub matched_surface: String,
     /// ヒット前後 [`EXPLAIN_CONTEXT_CHARS`] 文字の文脈スニペット。
     pub context_snippet: String,
-    /// 欄別の基礎点(§5.4)。
+    /// 欄別の基礎点。
     pub base_confidence: f64,
-    /// 発火した文脈フィルタ(§4.4)。
+    /// 発火した文脈フィルタ。
     pub filter_events: Vec<FilterEventExplain>,
     /// フィルタ適用後の信頼度。reject されたヒットは `None`。
     pub final_confidence: Option<f64>,

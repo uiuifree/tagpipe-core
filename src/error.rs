@@ -1,4 +1,4 @@
-//! ステージ別の型付きエラー(§3)。
+//! ステージ別の型付きエラー。
 //!
 //! パイプライン全体は `anyhow` ではなく型付きエラーで伝播する
 //! (どのステージで何が起きたかを監査ログに落とすため)。
@@ -24,12 +24,12 @@ pub enum DictionaryError {
         #[source]
         source: serde_yaml_ng::Error,
     },
-    /// ID 重複・値域逸脱などの意味検証エラー(§7)。
+    /// ID 重複・値域逸脱などの意味検証エラー。
     #[error("辞書の検証エラー: {0}")]
     Validation(String),
 }
 
-/// Ingest 段のエラー(§5.1)。レコード単位で隔離し、パイプラインは止めない。
+/// Ingest 段のエラー。レコード単位で隔離し、パイプラインは止めない。
 #[derive(Debug, thiserror::Error)]
 pub enum IngestError {
     /// 必須欄が欠損している。
@@ -65,7 +65,7 @@ pub enum IngestError {
     Io(#[from] std::io::Error),
 }
 
-/// Publish 段のエラー(§5.6)。
+/// Publish 段のエラー。
 #[derive(Debug, thiserror::Error)]
 pub enum PublishError {
     /// 出力先への書き込みに失敗した。

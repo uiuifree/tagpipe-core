@@ -1,16 +1,16 @@
-//! 位置・文脈による信頼度算出と選抜(§5.4)。
+//! 位置・文脈による信頼度算出と選抜。
 //!
 //! 信頼度 = 基礎点(ヒットした欄で決まる)× 文脈係数。
 //! 欄ごとの基礎点は呼び出し側が [`crate::dictionaries::FieldConfig`] で宣言する
 //! (core は欄を知らない)。
 //!
 //! 選抜は軸定義([`AxisConfig`])の selection ポリシーが駆動する。
-//! core は軸 ID しか知らない(§11):
+//! core は軸 ID しか知らない:
 //!
 //! - `top_n`: 閾値以上をスコア降順で最大 `max_count` 件。複数付与(1:N)は正当
 //! - `threshold`: 閾値以上を全部採用。タグ個別の `min_confidence` があれば優先
 //!
-//! 精度優先の非対称設計(§0)に基づき、検証を通っていない設定(閾値が一切ない等)や
+//! 精度優先の非対称設計に基づき、検証を通っていない設定(閾値が一切ない等)や
 //! 非有限の信頼度(NaN / ∞)では何も付与しない(fail-closed)。
 
 pub mod context;
@@ -18,7 +18,7 @@ pub mod context;
 use crate::dictionaries::{AxisConfig, SelectionPolicy};
 use crate::models::{Assignment, Attribution, FIELD_FACTS, FieldId, TagId};
 
-/// 文脈フィルタ penalize の減点係数(§5.4: 信頼度 = 基礎点 × 文脈係数)。
+/// 文脈フィルタ penalize の減点係数(信頼度 = 基礎点 × 文脈係数)。
 pub const CONTEXT_PENALIZE_FACTOR: f64 = 0.3;
 
 /// 1 軸内の選抜候補。タグ単位に出自を束ねたもの。
@@ -26,7 +26,7 @@ pub const CONTEXT_PENALIZE_FACTOR: f64 = 0.3;
 pub struct Candidate {
     /// 候補タグ。
     pub tag: TagId,
-    /// タグ個別の信頼度下限(`threshold` 軸で軸設定より優先、§4.3)。
+    /// タグ個別の信頼度下限(`threshold` 軸で軸設定より優先)。
     pub tag_min_confidence: Option<f64>,
     /// 候補の根拠となる出自一覧。
     pub attributions: Vec<Attribution>,
@@ -94,7 +94,7 @@ pub(crate) fn priority_excluded(axis: &AxisConfig, candidates: &[Candidate]) -> 
 /// 結果はスコア降順(同点はタグ ID 昇順)で決定的に整列される。
 #[must_use]
 pub fn select(axis: &AxisConfig, mut candidates: Vec<Candidate>) -> Vec<Assignment> {
-    // 優先フィールド(§4.0): 指定欄由来のヒットを持つ候補があるときは、その候補に限定する
+    // 優先フィールド: 指定欄由来のヒットを持つ候補があるときは、その候補に限定する
     // (例: 施設欄と矛盾するタイトル由来の施設ヒットを採用しない)。指定欄にヒットが
     // なければ通常どおり全候補から選抜する(タイトル等からのフォールバック)。
     // rule 型タグ(FIELD_FACTS 出自)由来の候補はテキスト欄の出自を持たないため対象外。
@@ -113,7 +113,7 @@ pub fn select(axis: &AxisConfig, mut candidates: Vec<Candidate>) -> Vec<Assignme
                 SelectionPolicy::TopN { .. } => axis.min_confidence,
                 SelectionPolicy::Threshold => candidate.tag_min_confidence.or(axis.min_confidence),
             };
-            // fail-closed: 閾値が定まらない構成・非有限の信頼度では付与しない(精度優先、§0)
+            // fail-closed: 閾値が定まらない構成・非有限の信頼度では付与しない(精度優先)
             min.is_some_and(|min| confidence.is_finite() && *confidence >= min)
         })
         .collect();

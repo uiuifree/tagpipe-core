@@ -76,7 +76,7 @@ pub(crate) fn raw_job(
     }
 }
 
-/// テスト標準のフィールド宣言(§5.4 の基礎点)。統合テストの fixture
+/// テスト標準のフィールド宣言(基礎点)。統合テストの fixture
 /// (tests/fixtures/dictionaries/fields.yaml)を単一の情報源として読み、
 /// 単体テストと統合テストのフィールド設定が乖離しないようにする。
 pub(crate) fn field_configs() -> Vec<FieldConfig> {

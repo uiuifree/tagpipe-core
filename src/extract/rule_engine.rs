@@ -1,4 +1,4 @@
-//! rule 型タグの式評価器(§5.3)。
+//! rule 型タグの式評価器。
 //!
 //! 文法は「算術式 比較演算子 算術式」のみ(例: `walk_minutes_from_station <= 10`、
 //! `monthly_salary_yen >= regional_median_yen * 1.15`)。
@@ -7,7 +7,7 @@
 //!
 //! 値(ファクト)は呼び出し側が構造化済みの数値として渡す([`Facts`])。
 //! 式中のファクトが渡されていない・計算結果が非有限になる場合、評価は
-//! `None`(判定不能)となり **タグは付与されない**(推測禁止、§5.3)。
+//! `None`(判定不能)となり **タグは付与されない**(推測禁止)。
 
 use crate::error::DictionaryError;
 use std::collections::BTreeMap;
@@ -52,7 +52,7 @@ enum Arith {
     },
 }
 
-/// 構文検証済みの rule 式(§5.3: YAML ロード時に構文検証し、不正な式は起動エラー)。
+/// 構文検証済みの rule 式(YAML ロード時に構文検証し、不正な式は起動エラー)。
 #[derive(Debug, Clone)]
 pub struct RuleExpr {
     source: String,

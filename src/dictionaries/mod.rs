@@ -483,7 +483,7 @@ pub(crate) fn validate_confidence(value: f64, context: &str) -> Result<(), Dicti
     Ok(())
 }
 
-// ---- YAML スキーマ----
+// ---- YAML スキーマ ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

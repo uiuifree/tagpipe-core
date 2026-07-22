@@ -1,7 +1,7 @@
-//! Ingest 段の抽象(§5.1)。
+//! Ingest 段の抽象。
 //!
 //! core は [`SourceAdapter`] トレイトのみを定義し、ソース別アダプタの実装は
-//! アプリケーション側の責務とする(§11.2 の拡張点)。
+//! アプリケーション側の責務とする(拡張点)。
 //!
 //! # 実装例
 //!
@@ -36,7 +36,7 @@
 use crate::error::IngestError;
 use crate::models::{RawJob, SourceId};
 
-/// 取り込み結果。レコード単位のエラーは隔離し、パイプラインを止めない(§5.1)。
+/// 取り込み結果。レコード単位のエラーは隔離し、パイプラインを止めない。
 #[derive(Debug, Default)]
 pub struct IngestOutcome {
     /// 統一スキーマ [`RawJob`] へ変換できたレコード。
@@ -45,7 +45,7 @@ pub struct IngestOutcome {
     pub errors: Vec<IngestError>,
 }
 
-/// ソース別アダプタのプロトコル(§5.1)。
+/// ソース別アダプタのプロトコル。
 pub trait SourceAdapter {
     /// このアダプタが扱う入力ソースの識別子。
     fn source_id(&self) -> SourceId;

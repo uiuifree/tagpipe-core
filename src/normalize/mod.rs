@@ -1,4 +1,4 @@
-//! 文字正規化チェーン(§5.2)。
+//! 文字正規化チェーン。
 //!
 //! 順序固定の正規化チェーン(順序が結果に影響するためテストで固定):
 //!
@@ -72,7 +72,7 @@ fn is_removed_format_char(ch: char) -> bool {
     )
 }
 
-/// 表記ゆれ置換ルール(§5.2 手順 3)。`from` に一致した表現を `to` へ置換する。
+/// 表記ゆれ置換ルール(手順 3)。`from` に一致した表現を `to` へ置換する。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplacementRule {
@@ -202,7 +202,7 @@ struct Replacer {
     outputs: Vec<Option<String>>,
 }
 
-/// 順序固定の正規化チェーン(§5.2)。
+/// 順序固定の正規化チェーン。
 pub struct NormalizeChain {
     replacer: Option<Replacer>,
 }

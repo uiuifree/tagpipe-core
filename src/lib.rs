@@ -30,7 +30,7 @@
 //! | [`score`][] | 信頼度算出と軸ごとの選抜ポリシー |
 //! | [`publish`][] | JSONL 出力と `pipeline_version` 算出 |
 //! | [`audit`][] | explain レポート(どのルールがどの文章に一致し、どう判定されたか) |
-//! | [`queue`][] | 未マッチ表現の集計・再処理(§5.7) |
+//! | [`queue`][] | 未マッチ表現の集計・再処理 |
 //! | [`pipeline`][] | 上記を貫通させる組み立て |
 //! | [`models`][] | 入出力データモデルと newtype ID 群 |
 //! | [`error`][] | ステージ別の型付きエラー |
@@ -82,9 +82,9 @@
 //! let pipeline = Pipeline::new(&PipelineConfig {
 //!     dictionaries: &dicts,
 //!     fields: &fields,        // 照合対象フィールドの宣言
-//!     replacement_rules: &[], // 表記ゆれ置換テーブル(§5.2)
-//!     context_filters: &[],   // 文脈フィルタ(§4.4)
-//!     rule_tags: &[],         // rule 型タグ(§4.3)
+//!     replacement_rules: &[], // 表記ゆれ置換テーブル
+//!     context_filters: &[],   // 文脈フィルタ
+//!     rule_tags: &[],         // rule 型タグ
 //!     // code_version にはデプロイ単位を特定できる版(アプリの git commit hash 等)。
 //!     // 正規化挙動は依存クレートにも左右されるため Cargo.lock の変更も反映される版が望ましい
 //!     code_version: "git-0123abcd",
