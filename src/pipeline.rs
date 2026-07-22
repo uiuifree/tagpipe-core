@@ -1,4 +1,4 @@
-//! パイプライン骨格(§2)。② Normalize → ③ Extract → ④ Score(文脈フィルタ + 選抜)を
+//! パイプライン骨格。② Normalize → ③ Extract → ④ Score(文脈フィルタ + 選抜)を
 //! 1 レコード単位で貫通させる。
 //!
 //! [`Pipeline`] は共有可能(`Sync`)な純粋処理器であり、レコード単位の並列化
@@ -36,11 +36,11 @@ pub struct PipelineConfig<'a> {
     /// 照合対象フィールドの宣言(欄 ID・基礎点、宣言順に走査)。
     /// 欄の集合と意味は呼び出し側が決め、core は欄を知らない。
     pub fields: &'a [FieldConfig],
-    /// 表記ゆれ置換テーブル(§5.2 手順 3)。
+    /// 表記ゆれ置換テーブル(手順 3)。
     pub replacement_rules: &'a [crate::normalize::ReplacementRule],
-    /// 文脈フィルタ(§4.4)。
+    /// 文脈フィルタ。
     pub context_filters: &'a [ContextFilter],
-    /// 軸ごとの rule 型タグ(§4.3 `type: rule`)。
+    /// 軸ごとの rule 型タグ(`type: rule`)。
     pub rule_tags: &'a [(AxisId, Vec<RuleTagDef>)],
     /// コード側バージョン(git hash 等)。
     pub code_version: &'a str,
@@ -75,7 +75,7 @@ pub struct Pipeline {
     fields: Vec<FieldConfig>,
     /// 軸 → タグ → タグ個別の信頼度下限(個別指定を持つタグのみ保持)。
     tag_min_confidence: BTreeMap<AxisId, BTreeMap<TagId, f64>>,
-    /// (軸, タグ) → 選抜で適用される信頼度下限(§5.4)。explain の判定用に構築時へ確定。
+    /// (軸, タグ) → 選抜で適用される信頼度下限。explain の判定用に構築時へ確定。
     /// 閾値が定まらない組(fail-closed で常に不選抜)は含まれない。
     applicable_min: BTreeMap<(AxisId, TagId), f64>,
     version: String,
@@ -189,7 +189,7 @@ impl Pipeline {
         })
     }
 
-    /// 辞書・コードのバージョン(§5.6)。出力の再処理判定に使う。
+    /// 辞書・コードのバージョン。出力の再処理判定に使う。
     #[must_use]
     pub fn version(&self) -> &str {
         &self.version
@@ -203,7 +203,7 @@ impl Pipeline {
     }
 
     /// 構造化値(ファクト)付きで 1 レコードを処理する。
-    /// rule 型タグ(§4.3)は `facts` に対して評価され、成立時のみ付与される。
+    /// rule 型タグは `facts` に対して評価され、成立時のみ付与される。
     #[must_use]
     pub fn process_with_facts(&self, raw: RawJob, facts: &Facts) -> ExtractedJob {
         let scanned = self.scan(&raw);
@@ -219,7 +219,7 @@ impl Pipeline {
     }
 
     /// [`Pipeline::process`] と同一の判定を、全ヒット(棄却分を含む)の内訳付きで返す。
-    /// 辞書移行の検証・誤爆調査用(§5.8)。
+    /// 辞書移行の検証・誤爆調査用。
     #[must_use]
     pub fn explain(&self, raw: &RawJob) -> ExplainReport {
         self.explain_with_facts(raw, &Facts::new())
@@ -236,7 +236,7 @@ impl Pipeline {
             .iter()
             .map(|assignment| (assignment.axis.clone(), assignment.tag.clone()))
             .collect();
-        // 優先フィールド制限で選抜前に除外された候補(棄却理由の忠実な表示に使う、§5.8)
+        // 優先フィールド制限で選抜前に除外された候補(棄却理由の忠実な表示に使う)
         let priority_dropped = self.priority_dropped(&scanned, &rule_scans);
         // タグ単位の候補信頼度(閾値未達か top_n 落ちかの判別に使う)
         let mut candidate_confidence: BTreeMap<(AxisId, TagId), f64> = BTreeMap::new();
@@ -328,7 +328,7 @@ impl Pipeline {
 
     /// `collect_unmatched: true` の軸で付与ゼロの場合、`collect_unmatched: true` を
     /// 宣言した欄([`FieldConfig`])から未知の候補表現を収集する
-    /// (§5.4。Sudachi 導入まではサフィックス・ヒューリスティック)。
+    /// (Sudachi 導入まではサフィックス・ヒューリスティック)。
     fn collect_unmatched(
         &self,
         scanned: &[ScannedField<'_>],
@@ -575,7 +575,7 @@ impl Pipeline {
         }
     }
 
-    /// (軸, タグ) に適用される信頼度下限(§5.4 の選抜ポリシーに準拠、構築時に確定)。
+    /// (軸, タグ) に適用される信頼度下限(選抜ポリシーに準拠、構築時に確定)。
     fn applicable_min(&self, axis_id: &AxisId, tag_id: &TagId) -> Option<f64> {
         self.applicable_min
             .get(&(axis_id.clone(), tag_id.clone()))
@@ -930,7 +930,7 @@ mod tests {
         assert!(result.unmatched.is_empty());
     }
 
-    // ---- 文脈フィルタ(§4.4) ----
+    // ---- 文脈フィルタ ----
 
     #[test]
     fn reject_filter_drops_hit_entirely() {
@@ -1102,7 +1102,7 @@ mod tests {
         assert!(result.assignments.is_empty());
     }
 
-    // ---- 優先フィールド(§4.0)のパイプライン貫通 ----
+    // ---- 優先フィールドのパイプライン貫通 ----
 
     /// 優先フィールド facility 付きの 1 軸(threshold)+ 2 タグのセット。
     fn priority_dicts() -> DictionarySet {
@@ -1177,7 +1177,7 @@ mod tests {
         assert_eq!(tags, vec!["v_factory", "v_large"]);
     }
 
-    // ---- 照合対象限定(match_fields、§4.0)のパイプライン貫通 ----
+    // ---- 照合対象限定(match_fields)のパイプライン貫通 ----
 
     /// facility 欄のみを照合する 1 軸(threshold)のセット。
     fn restricted_dicts() -> DictionarySet {
@@ -1251,7 +1251,7 @@ mod tests {
         assert!(err.to_string().contains("match_fields に含まれていません"));
     }
 
-    // ---- explain(§5.8) ----
+    // ---- explain ----
 
     #[test]
     fn explain_reports_all_outcomes() {
@@ -1307,7 +1307,7 @@ mod tests {
         assert_eq!(hit.filter_events[0].matched_pattern, "ではありません");
     }
 
-    // ---- rule 型タグ(§4.3 / §5.3) ----
+    // ---- rule 型タグ ----
 
     fn rule_tag(id: &str, rule: &str) -> RuleTagDef {
         RuleTagDef {
@@ -1506,7 +1506,7 @@ mod tests {
         assert!(result.assignments.is_empty());
     }
 
-    // ---- 未マッチ候補の収集(§5.4) ----
+    // ---- 未マッチ候補の収集 ----
 
     #[test]
     fn unmatched_candidates_are_collected_when_axis_has_no_assignment() {

@@ -1,12 +1,12 @@
-//! 軸・タグ・同義語のスキーマと YAML ローダー(§4)。
+//! 軸・タグ・同義語のスキーマと YAML ローダー。
 //!
 //! core が定義するのはスキーマ(軸 + タグ + 同義語の構造)のみで、
-//! 「職種」等の業界概念は一切持たない(§11)。
+//! 「職種」等の業界概念は一切持たない。
 //!
 //! YAML ローダーは任意ユーティリティであり、アプリケーションが
 //! [`AxisConfig`] / [`TagDef`] を Rust コードで直接構築して
-//! [`DictionarySet::new`] に渡すこともできる(§11.2)。
-//! 型・必須欄検証は serde、ID 重複等の意味検証は [`DictionarySet::new`] が行う(§7)。
+//! [`DictionarySet::new`] に渡すこともできる。
+//! 型・必須欄検証は serde、ID 重複等の意味検証は [`DictionarySet::new`] が行う。
 //!
 //! # 例
 //!
@@ -55,7 +55,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// 軸ごとの選抜ポリシー(§4.0)。種別は `top_n` と `threshold` の 2 つのみ。
+/// 軸ごとの選抜ポリシー。種別は `top_n` と `threshold` の 2 つのみ。
 /// 追加したくなったら抽象の見直しサイン(安易に増やさない)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionPolicy {
@@ -68,7 +68,7 @@ pub enum SelectionPolicy {
     Threshold,
 }
 
-/// 軸定義(§4.0 `axes.yaml` の 1 エントリ)。
+/// 軸定義(`axes.yaml` の 1 エントリ)。
 #[derive(Debug, Clone)]
 pub struct AxisConfig {
     /// 軸 ID。core はこの ID しか知らない。
@@ -76,11 +76,11 @@ pub struct AxisConfig {
     /// 選抜ポリシー。
     pub selection: SelectionPolicy,
     /// 軸全体の信頼度下限。`Threshold` 軸ではタグ個別の
-    /// [`TagDef::min_confidence`] があればそちらを優先する(§5.4)。
+    /// [`TagDef::min_confidence`] があればそちらを優先する。
     pub min_confidence: Option<f64>,
-    /// 未マッチ候補表現を収集して人手確認キューへ送るか(§5.4、P2 で使用)。
+    /// 未マッチ候補表現を収集して人手確認キューへ送るか(P2 で使用)。
     pub collect_unmatched: bool,
-    /// 未マッチ候補抽出に使うサフィックス一覧(§4.0、P2 で使用)。
+    /// 未マッチ候補抽出に使うサフィックス一覧(P2 で使用)。
     pub unmatched_suffixes: Vec<String>,
     /// 優先フィールド。指定フィールド由来のヒットを持つ候補が 1 つでもあるとき、
     /// そのフィールド由来の出自を持たない候補を選抜前に落とす
@@ -111,13 +111,13 @@ pub struct FieldConfig {
     /// 欄 ID([`crate::models::RawJob::fields`] のキーと突き合わせる)。
     /// 予約 ID [`crate::models::FIELD_FACTS`] は宣言できない。
     pub id: FieldId,
-    /// この欄でヒットしたときの基礎点(§5.4)。0.0..=1.0。
+    /// この欄でヒットしたときの基礎点。0.0..=1.0。
     pub base_confidence: f64,
-    /// 未マッチ候補の収集(§5.4)でこの欄を走査対象にするか。
+    /// 未マッチ候補の収集でこの欄を走査対象にするか。
     pub collect_unmatched: bool,
 }
 
-/// 同義語エントリ(§4.1)。一意 ID を持ち、誤爆発覚時はこの ID 単位で無効化 → 再処理する。
+/// 同義語エントリ。一意 ID を持ち、誤爆発覚時はこの ID 単位で無効化 → 再処理する。
 #[derive(Debug, Clone)]
 pub struct Synonym {
     /// 照合する表層形。
@@ -128,7 +128,7 @@ pub struct Synonym {
     pub enabled: bool,
 }
 
-/// タグ定義(軸内のマスター 1 項目、§4.1)。
+/// タグ定義(軸内のマスター 1 項目)。
 #[derive(Debug, Clone)]
 pub struct TagDef {
     /// タグ ID(軸内で一意)。
@@ -137,13 +137,13 @@ pub struct TagDef {
     pub label: String,
     /// 同義語一覧。
     pub synonyms: Vec<Synonym>,
-    /// `false` で論理削除(タグごと照合対象から除外、§5.8 の自動無効化にも使用)。
+    /// `false` で論理削除(タグごと照合対象から除外、自動無効化にも使用)。
     pub enabled: bool,
-    /// タグ個別の信頼度下限。`Threshold` 軸で軸設定より優先される(§4.3)。
+    /// タグ個別の信頼度下限。`Threshold` 軸で軸設定より優先される。
     pub min_confidence: Option<f64>,
 }
 
-/// rule 型タグの定義(§4.3 `type: rule`)。
+/// rule 型タグの定義(`type: rule`)。
 /// keyword 型([`TagDef`])と異なり同義語を持たず、呼び出し側が渡す構造化値
 /// ([`crate::extract::rule_engine::Facts`])への宣言的な条件式で付与を判定する。
 /// 成立時の信頼度は常に 1.0(構造化値由来)。
@@ -190,7 +190,7 @@ pub fn validate_rule_tags(rule_tags: &[RuleTagDef]) -> Result<(), DictionaryErro
     Ok(())
 }
 
-/// 文脈フィルタの動作(§4.4)。
+/// 文脈フィルタの動作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FilterAction {
@@ -200,7 +200,7 @@ pub enum FilterAction {
     Penalize,
 }
 
-/// 文脈フィルタ(§4.4)。辞書ヒット位置の近傍(前後 `window_chars` 文字)に
+/// 文脈フィルタ。辞書ヒット位置の近傍(前後 `window_chars` 文字)に
 /// いずれかのパターンが現れた場合、`action` に従って棄却または減点する。
 #[derive(Debug, Clone)]
 pub struct ContextFilter {
@@ -210,13 +210,13 @@ pub struct ContextFilter {
     pub patterns: Vec<String>,
     /// 発火時の動作。
     pub action: FilterAction,
-    /// 適用対象の軸 ID。空なら全軸に適用(§4.4 `applies_to`)。
+    /// 適用対象の軸 ID。空なら全軸に適用(`applies_to`)。
     pub applies_to: Vec<AxisId>,
     /// 近傍とみなす前後の文字数。未指定は [`DEFAULT_FILTER_WINDOW_CHARS`]。
     pub window_chars: Option<usize>,
 }
 
-/// 文脈フィルタの近傍窓のデフォルト(前後 N 文字、§4.4)。
+/// 文脈フィルタの近傍窓のデフォルト(前後 N 文字)。
 pub const DEFAULT_FILTER_WINDOW_CHARS: usize = 30;
 
 /// 文脈フィルタ一覧の意味検証(ID 重複・空パターン・値域)。
@@ -406,7 +406,7 @@ fn validate_axis_tags(axis: &AxisConfig, tags: &[TagDef]) -> Result<(), Dictiona
                 &format!("軸 {} のタグ {}: min_confidence", axis.id, tag.id),
             )?;
         }
-        // top_n の選抜は軸の min_confidence のみを用いる(§5.4)。タグ個別指定は
+        // top_n の選抜は軸の min_confidence のみを用いる。タグ個別指定は
         // 黙って無視される誤設定(fail-open)になるため、ロード時に拒否して顕在化させる
         if matches!(axis.selection, SelectionPolicy::TopN { .. }) && tag.min_confidence.is_some() {
             return Err(DictionaryError::Validation(format!(
@@ -438,7 +438,7 @@ fn validate_axis_tags(axis: &AxisConfig, tags: &[TagDef]) -> Result<(), Dictiona
             }
             // 無効化(論理削除)されたタグ・同義語は照合対象外のため重複判定から除外する。
             // 誤爆エントリを enabled:false で残したまま同じ表層を別タグへ付け直す
-            // 運用(§5.7)を妨げないため
+            // 運用を妨げないため
             if tag.enabled && synonym.enabled && !surfaces.insert(synonym.surface.clone()) {
                 return Err(DictionaryError::Validation(format!(
                     "軸 {}: 表層形が重複: {}(同義語 ID: {})",
@@ -483,7 +483,7 @@ pub(crate) fn validate_confidence(value: f64, context: &str) -> Result<(), Dicti
     Ok(())
 }
 
-// ---- YAML スキーマ(§4.0, §4.1)----
+// ---- YAML スキーマ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -590,7 +590,7 @@ fn default_true() -> bool {
     true
 }
 
-/// 軸定義 YAML(§4.0)を解析する。`origin` はエラーメッセージ用のファイル名等。
+/// 軸定義 YAMLを解析する。`origin` はエラーメッセージ用のファイル名等。
 ///
 /// # Errors
 ///
@@ -660,7 +660,7 @@ pub fn parse_fields(yaml: &str, origin: &str) -> Result<Vec<FieldConfig>, Dictio
         .collect())
 }
 
-/// タグ定義 YAML(§4.1)を解析する。`origin` はエラーメッセージ用のファイル名等。
+/// タグ定義 YAMLを解析する。`origin` はエラーメッセージ用のファイル名等。
 ///
 /// # Errors
 ///
@@ -687,7 +687,7 @@ pub fn parse_tags(yaml: &str, origin: &str) -> Result<Vec<TagDef>, DictionaryErr
         .collect())
 }
 
-/// 表記ゆれ置換テーブル YAML(§5.2 `normalize_table.yaml`)を解析する。
+/// 表記ゆれ置換テーブル YAML(`normalize_table.yaml`)を解析する。
 ///
 /// # Errors
 ///
@@ -700,7 +700,7 @@ pub fn parse_normalize_table(
     Ok(table.replacements)
 }
 
-/// 文脈フィルタ YAML(§4.4 `context_filters.yaml`)を解析する。
+/// 文脈フィルタ YAML(`context_filters.yaml`)を解析する。
 ///
 /// # Errors
 ///
@@ -728,7 +728,7 @@ pub fn parse_context_filters(
     Ok(filters)
 }
 
-/// rule 型タグ YAML(§4.3 `type: rule` 相当)を解析する。
+/// rule 型タグ YAML(`type: rule` 相当)を解析する。
 ///
 /// # Errors
 ///
@@ -746,7 +746,7 @@ pub fn parse_rule_tags(yaml: &str, origin: &str) -> Result<Vec<RuleTagDef>, Dict
         })
         .collect();
     validate_rule_tags(&rule_tags)?;
-    // 構文検証(§5.3: 不正な式は起動エラー)。無効化中のタグも対象
+    // 構文検証(不正な式は起動エラー)。無効化中のタグも対象
     for tag in &rule_tags {
         crate::extract::rule_engine::RuleExpr::parse(&tag.rule).map_err(|error| {
             DictionaryError::Validation(format!("rule 型タグ {}: {error}", tag.id))
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[test]
     fn disabled_synonym_surface_can_be_remapped_to_another_tag() {
-        // 論理削除(enabled:false)した表層を別タグへ付け直しても辞書はロードできる(§5.7)
+        // 論理削除(enabled:false)した表層を別タグへ付け直しても辞書はロードできる
         let mut retired = tag("t1", "T1", vec![synonym("同じ", "s1")]);
         retired.synonyms[0].enabled = false;
         let set = DictionarySet::new(
@@ -1318,7 +1318,7 @@ axes:
         assert!(err.to_string().contains("tags.yaml"));
     }
 
-    // ---- 文脈フィルタ(§4.4) ----
+    // ---- 文脈フィルタ ----
 
     fn context_filter(id: &str) -> ContextFilter {
         ContextFilter {
@@ -1409,7 +1409,7 @@ axes:
         assert!(err.to_string().contains("window_chars は 1 以上"));
     }
 
-    // ---- rule 型タグ(§4.3 type: rule) ----
+    // ---- rule 型タグ(type: rule) ----
 
     fn rule_tag_def(id: &str, rule: &str) -> RuleTagDef {
         RuleTagDef {
