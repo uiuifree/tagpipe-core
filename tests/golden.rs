@@ -6,7 +6,8 @@
 
 mod common;
 
-use tagpipe_core::models::{ExtractedJob, RawJob, SourceId};
+use std::collections::BTreeMap;
+use tagpipe_core::models::{ExtractedJob, FieldId, RawJob, SourceId};
 use tagpipe_core::pipeline::Pipeline;
 use tagpipe_core::publish;
 
@@ -15,18 +16,32 @@ fn pipeline() -> Pipeline {
 }
 
 fn job(external_id: &str, title: &str, job_field: Option<&str>, body: &str) -> RawJob {
+    job_with_facility(external_id, title, job_field, None, body)
+}
+
+fn job_with_facility(
+    external_id: &str,
+    title: &str,
+    job_field: Option<&str>,
+    facility_field: Option<&str>,
+    body: &str,
+) -> RawJob {
+    let mut fields = BTreeMap::new();
+    fields.insert(FieldId("title".to_string()), title.to_string());
+    if let Some(job_field) = job_field {
+        fields.insert(FieldId("job".to_string()), job_field.to_string());
+    }
+    if let Some(facility_field) = facility_field {
+        fields.insert(FieldId("facility".to_string()), facility_field.to_string());
+    }
+    fields.insert(FieldId("body".to_string()), body.to_string());
     RawJob {
         source_id: SourceId("csv:golden-fixture".to_string()),
         external_id: external_id.to_string(),
         fetched_at: chrono::DateTime::parse_from_rfc3339("2026-07-15T09:00:00Z")
             .unwrap()
             .to_utc(),
-        title: title.to_string(),
-        job_field: job_field.map(str::to_string),
-        facility_field: None,
-        salary_field: None,
-        location_field: None,
-        body: body.to_string(),
+        fields,
         raw_payload: serde_json::json!({"external_id": external_id}),
     }
 }
@@ -64,6 +79,9 @@ fn pipeline_output_matches_golden_snapshot() {
             None,
             "エンジニア資格をお持ちの方歓迎。",
         ),
+        // 優先フィールド(venue 軸の priority_field: facility): 施設欄にヒットが
+        // あるときはタイトル由来の venue ヒット(オフィス)を採用しない
+        job_with_facility("J006", "オフィス勤務のお仕事", None, Some("工場"), ""),
     ];
     let extracted: Vec<ExtractedJob> = jobs.into_iter().map(|j| pipeline.process(j)).collect();
 
@@ -79,6 +97,8 @@ fn pipeline_output_matches_golden_snapshot() {
     assert!(extracted[3].assignments.is_empty());
     // J005: 否定文脈の reject と歓迎文脈の penalize で付与ゼロ
     assert!(extracted[4].assignments.is_empty());
+    // J006: 施設欄の工場が優先され、タイトル由来のオフィスは選抜前に除外される
+    assert_eq!(tags_of(&extracted[5], "venue"), vec!["factory"]);
 
     let mut buf = Vec::new();
     publish::write_jsonl(&mut buf, &extracted).unwrap();

@@ -14,8 +14,26 @@ fn load_axes_reads_fixture_file() {
     assert_eq!(axes[0].id.0, "role");
     assert_eq!(axes[0].selection, SelectionPolicy::TopN { max_count: 2 });
     assert!(axes[0].collect_unmatched);
+    assert_eq!(axes[0].priority_field, None);
     assert_eq!(axes[1].id.0, "venue");
     assert_eq!(axes[1].selection, SelectionPolicy::Threshold);
+    assert_eq!(
+        axes[1]
+            .priority_field
+            .as_ref()
+            .map(|field| field.0.as_str()),
+        Some("facility")
+    );
+}
+
+#[test]
+fn load_fields_reads_fixture_file() {
+    let fields = dictionaries::load_fields(&fixture("fields.yaml")).unwrap();
+    assert_eq!(fields.len(), 4);
+    assert_eq!(fields[0].id.0, "title");
+    assert!(fields[0].collect_unmatched);
+    // collect_unmatched 省略時は false
+    assert!(!fields[3].collect_unmatched);
 }
 
 #[test]

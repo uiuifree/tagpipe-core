@@ -28,6 +28,16 @@ pub struct TagId(pub String);
 #[serde(transparent)]
 pub struct RuleId(pub String);
 
+/// 入力欄の識別子。欄の集合と意味は呼び出し側が宣言し、core は欄を知らない。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FieldId(pub String);
+
+/// rule 型タグの出自専用の予約フィールド ID(§4.3)。テキスト照合の対象ではなく、
+/// 呼び出し側が渡すファクトから rule 式で付与された出自を表す。
+/// [`crate::dictionaries::FieldConfig`] の照合欄としては宣言できない。
+pub const FIELD_FACTS: &str = "facts";
+
 macro_rules! impl_display {
     ($($ty:ty),+) => {
         $(impl fmt::Display for $ty {
@@ -38,9 +48,11 @@ macro_rules! impl_display {
     };
 }
 
-impl_display!(SourceId, AxisId, TagId, RuleId);
+impl_display!(SourceId, AxisId, TagId, RuleId, FieldId);
 
 /// 入力の統一スキーマ(§3.1)。全ソースのアダプタはこの形に変換する。
+///
+/// 欄の集合は固定せず、呼び出し側が [`FieldId`] で自由に宣言する。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawJob {
     /// 入力ソースの識別子。
@@ -49,49 +61,13 @@ pub struct RawJob {
     pub external_id: String,
     /// 取得日時。
     pub fetched_at: DateTime<Utc>,
-    /// タイトル。
-    pub title: String,
-    /// 職種欄(構造化されていれば)。
-    pub job_field: Option<String>,
-    /// 施設欄(構造化されていれば)。
-    pub facility_field: Option<String>,
-    /// 給与欄(構造化されていれば)。
-    pub salary_field: Option<String>,
-    /// 所在地・アクセス欄(構造化されていれば)。
-    pub location_field: Option<String>,
-    /// 本文フリーテキスト。
-    pub body: String,
+    /// 入力欄(欄 ID → テキスト)。照合されるのは
+    /// [`crate::dictionaries::FieldConfig`] で宣言された欄のみ。
+    /// 宣言外の欄は照合されず出自([`Attribution`])にも現れない
+    /// (監査用に入力レコードの一部としてそのまま保持されるのみ)。
+    pub fields: std::collections::BTreeMap<FieldId, String>,
     /// 元データ全体(監査用)。
     pub raw_payload: serde_json::Value,
-}
-
-/// [`Attribution`] がどの入力欄に由来するか。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum FieldKind {
-    /// [`RawJob::title`]。
-    Title,
-    /// [`RawJob::job_field`]。
-    JobField,
-    /// [`RawJob::facility_field`]。
-    FacilityField,
-    /// [`RawJob::body`]。
-    Body,
-    /// 構造化値(rule 型タグ、§4.3)。テキスト照合の対象ではなく、
-    /// 呼び出し側が渡すファクトから rule 式で付与された出自を表す。
-    Facts,
-}
-
-impl FieldKind {
-    /// 全 variant(照合対象の走査順)。variant を追加したら、ここと
-    /// [`crate::pipeline`] の欄マッピング(網羅 `match` でコンパイル時に強制される)を
-    /// 併せて更新すること。`Facts` はテキスト欄ではないため照合走査ではスキップされる。
-    pub const ALL: [Self; 5] = [
-        Self::Title,
-        Self::JobField,
-        Self::FacilityField,
-        Self::Body,
-        Self::Facts,
-    ];
 }
 
 /// 出自ログ(§3.2)。1 付与につき 1 個以上。
@@ -101,10 +77,10 @@ impl FieldKind {
 /// [`crate::normalize::OffsetMap`] を使えば元テキスト位置へ逆引きできる(§5.2)。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attribution {
-    /// どの入力欄から付与されたか。
-    pub field: FieldKind,
+    /// どの入力欄から付与されたか。rule 型タグ由来の出自は予約 ID [`FIELD_FACTS`]。
+    pub field: FieldId,
     /// 正規化後テキスト内のバイト位置(半開区間)。
-    /// rule 型タグ由来([`FieldKind::Facts`])の出自ではテキスト位置が存在しないため `(0, 0)`。
+    /// rule 型タグ由来([`FIELD_FACTS`])の出自ではテキスト位置が存在しないため `(0, 0)`。
     pub span: (usize, usize),
     /// 実際にヒットした表現(正規化後)。
     pub matched_surface: String,
@@ -156,6 +132,7 @@ mod tests {
         assert_eq!(AxisId("occupation".to_string()).to_string(), "occupation");
         assert_eq!(TagId("tag_a".to_string()).to_string(), "tag_a");
         assert_eq!(RuleId("syn_001".to_string()).to_string(), "syn_001");
+        assert_eq!(FieldId("title".to_string()).to_string(), "title");
     }
 
     #[test]

@@ -9,3 +9,4 @@ axes:
   - id: venue
     selection: threshold
     min_confidence: 0.7
+    priority_field: facility

@@ -9,7 +9,7 @@
 //! 現れない。explain はその全量を返す。
 
 use crate::dictionaries::FilterAction;
-use crate::models::{Assignment, AxisId, FieldKind, RuleId, TagId};
+use crate::models::{Assignment, AxisId, FieldId, RuleId, TagId};
 use serde::{Deserialize, Serialize};
 
 /// ヒット近傍スニペットの前後文字数。
@@ -67,7 +67,7 @@ pub enum RuleOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldExplain {
     /// 対象の入力欄。
-    pub field: FieldKind,
+    pub field: FieldId,
     /// 正規化後テキスト(span はこのテキスト内のバイト位置)。
     pub normalized_text: String,
     /// この欄で見つかった全ヒット(棄却分を含む)。
@@ -120,6 +120,11 @@ pub enum HitOutcome {
     Assigned,
     /// 文脈フィルタの reject で棄却された。
     RejectedByFilter,
+    /// 軸の優先フィールド(`priority_field`)由来の出自を持つ候補が他に存在したため、
+    /// 閾値判定の前に選抜対象から除外された。
+    PriorityFiltered,
+    /// 軸の照合対象限定(`match_fields`)により、この欄のヒットは候補にならない。
+    FieldFiltered,
     /// 信頼度が閾値に届かなかった。
     BelowThreshold,
     /// 閾値は満たしたが `top_n` の排他選抜で落ちた。

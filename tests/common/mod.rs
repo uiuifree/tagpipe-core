@@ -20,6 +20,7 @@ pub fn load_pipeline(code_version: &str) -> Pipeline {
     let axes = dictionaries::load_axes(&fixture("axes.yaml")).unwrap();
     let roles = dictionaries::load_tags(&fixture("roles.yaml")).unwrap();
     let venues = dictionaries::load_tags(&fixture("venues.yaml")).unwrap();
+    let fields = dictionaries::load_fields(&fixture("fields.yaml")).unwrap();
     let replacements =
         dictionaries::load_normalize_table(&fixture("normalize_table.yaml")).unwrap();
     let filters = dictionaries::load_context_filters(&fixture("context_filters.yaml")).unwrap();
@@ -34,6 +35,7 @@ pub fn load_pipeline(code_version: &str) -> Pipeline {
     .unwrap();
     Pipeline::new(&PipelineConfig {
         dictionaries: &set,
+        fields: &fields,
         replacement_rules: &replacements,
         context_filters: &filters,
         rule_tags: &[(AxisId("venue".to_string()), venue_rules)],

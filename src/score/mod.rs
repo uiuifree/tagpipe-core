@@ -1,7 +1,8 @@
 //! 位置・文脈による信頼度算出と選抜(§5.4)。
 //!
 //! 信頼度 = 基礎点(ヒットした欄で決まる)× 文脈係数。
-//! 文脈フィルタによる係数適用は P2 で追加する。
+//! 欄ごとの基礎点は呼び出し側が [`crate::dictionaries::FieldConfig`] で宣言する
+//! (core は欄を知らない)。
 //!
 //! 選抜は軸定義([`AxisConfig`])の selection ポリシーが駆動する。
 //! core は軸 ID しか知らない(§11):
@@ -15,30 +16,10 @@
 pub mod context;
 
 use crate::dictionaries::{AxisConfig, SelectionPolicy};
-use crate::models::{Assignment, Attribution, FieldKind, TagId};
-
-/// 基礎点: 構造化された欄(職種欄・施設欄)でのヒット(§5.4)。
-pub const BASE_CONFIDENCE_STRUCTURED_FIELD: f64 = 1.0;
-/// 基礎点: タイトルでのヒット(§5.4)。
-pub const BASE_CONFIDENCE_TITLE: f64 = 0.9;
-/// 基礎点: 本文でのヒット(§5.4)。
-pub const BASE_CONFIDENCE_BODY: f64 = 0.6;
+use crate::models::{Assignment, Attribution, FIELD_FACTS, FieldId, TagId};
 
 /// 文脈フィルタ penalize の減点係数(§5.4: 信頼度 = 基礎点 × 文脈係数)。
 pub const CONTEXT_PENALIZE_FACTOR: f64 = 0.3;
-
-/// ヒットした欄から基礎点を返す。
-#[must_use]
-pub fn base_confidence(field: FieldKind) -> f64 {
-    match field {
-        // Facts(rule 型タグ)は構造化値由来のため構造化欄と同じ 1.0
-        FieldKind::JobField | FieldKind::FacilityField | FieldKind::Facts => {
-            BASE_CONFIDENCE_STRUCTURED_FIELD
-        }
-        FieldKind::Title => BASE_CONFIDENCE_TITLE,
-        FieldKind::Body => BASE_CONFIDENCE_BODY,
-    }
-}
 
 /// 1 軸内の選抜候補。タグ単位に出自を束ねたもの。
 #[derive(Debug, Clone)]
@@ -59,15 +40,71 @@ impl Candidate {
             .map(|a| a.confidence)
             .fold(f64::NEG_INFINITY, f64::max)
     }
+
+    /// 指定フィールド由来の出自を持つか(優先フィールドの判定に使う)。
+    fn hits_field(&self, field: &FieldId) -> bool {
+        self.attributions
+            .iter()
+            .any(|attribution| attribution.field == *field)
+    }
+
+    /// rule 型タグ(構造化値、[`FIELD_FACTS`])由来の出自を持つか。
+    /// テキスト欄の出自を持たないため、優先フィールド制限の対象外と判定する。
+    fn hits_facts(&self) -> bool {
+        self.attributions
+            .iter()
+            .any(|attribution| attribution.field.0 == FIELD_FACTS)
+    }
+}
+
+/// 優先フィールド制限を生き残るか([`select`] と [`priority_excluded`] で共有する判定)。
+fn survives_priority(candidate: &Candidate, priority: &FieldId) -> bool {
+    candidate.hits_field(priority) || candidate.hits_facts()
+}
+
+/// 優先フィールド制限が発動するか(指定欄由来のヒットを持つ候補が 1 つでもあるか)。
+fn priority_triggered(candidates: &[Candidate], priority: &FieldId) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| candidate.hits_field(priority))
+}
+
+/// 優先フィールド制限で選抜前に除外されるタグの一覧(explain の判定内訳用)。
+/// [`select`] の除外判定と同一の意味論。制限が発動しない構成では空を返す。
+pub(crate) fn priority_excluded(axis: &AxisConfig, candidates: &[Candidate]) -> Vec<TagId> {
+    let Some(priority) = &axis.priority_field else {
+        return Vec::new();
+    };
+    if !priority_triggered(candidates, priority) {
+        return Vec::new();
+    }
+    candidates
+        .iter()
+        .filter(|candidate| !survives_priority(candidate, priority))
+        .map(|candidate| candidate.tag.clone())
+        .collect()
 }
 
 /// 軸の selection ポリシーに従って候補を選抜し、確定した付与を返す。
 ///
-/// `axis` は [`crate::dictionaries::DictionarySet::new`] の検証を通過している前提。
+/// `axis` は [`crate::dictionaries::DictionarySet::new`] の検証を通過している前提
+/// (`priority_field` の宣言済みフィールドへの参照は [`crate::pipeline::Pipeline::new`]
+/// で検証される。未検証の `priority_field` はヒットし得ず、制限は発動しない)。
 /// 検証を通らない構成(必要な閾値の欠落)では安全側に倒し、何も選抜しない。
 /// 結果はスコア降順(同点はタグ ID 昇順)で決定的に整列される。
 #[must_use]
-pub fn select(axis: &AxisConfig, candidates: Vec<Candidate>) -> Vec<Assignment> {
+pub fn select(axis: &AxisConfig, mut candidates: Vec<Candidate>) -> Vec<Assignment> {
+    // 優先フィールド(§4.0): 指定欄由来のヒットを持つ候補があるときは、その候補に限定する
+    // (例: 施設欄と矛盾するタイトル由来の施設ヒットを採用しない)。指定欄にヒットが
+    // なければ通常どおり全候補から選抜する(タイトル等からのフォールバック)。
+    // rule 型タグ(FIELD_FACTS 出自)由来の候補はテキスト欄の出自を持たないため対象外。
+    // 指定欄のヒットは閾値未達(penalize 減点後等)でも「ヒットあり」として扱われ、
+    // フォールバックしない(fail-closed: 優先欄と矛盾しうる他欄由来の候補より無付与を選ぶ)
+    if let Some(priority) = &axis.priority_field
+        && priority_triggered(&candidates, priority)
+    {
+        candidates.retain(|candidate| survives_priority(candidate, priority));
+    }
     let mut scored: Vec<(f64, Candidate)> = candidates
         .into_iter()
         .map(|candidate| (candidate.confidence(), candidate))
@@ -101,9 +138,9 @@ mod tests {
     use crate::models::RuleId;
     use crate::testutil::axis;
 
-    fn attribution(field: FieldKind, confidence: f64) -> Attribution {
+    fn attribution(field: &str, confidence: f64) -> Attribution {
         Attribution {
-            field,
+            field: FieldId(field.to_string()),
             span: (0, 3),
             matched_surface: "表層".to_string(),
             rule_id: RuleId("s_test".to_string()),
@@ -118,17 +155,79 @@ mod tests {
             tag_min_confidence: None,
             attributions: confidences
                 .iter()
-                .map(|&c| attribution(FieldKind::Body, c))
+                .map(|&c| attribution("body", c))
                 .collect(),
         }
     }
 
     #[test]
-    fn base_confidence_follows_field_table() {
-        assert!((base_confidence(FieldKind::JobField) - 1.0).abs() < f64::EPSILON);
-        assert!((base_confidence(FieldKind::FacilityField) - 1.0).abs() < f64::EPSILON);
-        assert!((base_confidence(FieldKind::Title) - 0.9).abs() < f64::EPSILON);
-        assert!((base_confidence(FieldKind::Body) - 0.6).abs() < f64::EPSILON);
+    fn priority_field_limits_candidates_when_field_has_hits() {
+        let mut axis = axis("a", SelectionPolicy::Threshold, Some(0.7));
+        axis.priority_field = Some(FieldId("facility".to_string()));
+        let field_hit = Candidate {
+            tag: TagId("from_field".to_string()),
+            tag_min_confidence: None,
+            attributions: vec![attribution("facility", 1.0), attribution("title", 0.9)],
+        };
+        let title_only = Candidate {
+            tag: TagId("from_title".to_string()),
+            tag_min_confidence: None,
+            attributions: vec![attribution("title", 0.9)],
+        };
+        // 優先フィールドにヒットがあるとき、タイトルのみ由来の候補は選抜前に落ちる
+        let selected = select(&axis, vec![field_hit, title_only.clone()]);
+        let tags: Vec<&str> = selected.iter().map(|a| a.tag.0.as_str()).collect();
+        assert_eq!(tags, vec!["from_field"]);
+        // 採用候補の出自は優先フィールド以外の分も保持される
+        assert_eq!(selected[0].attributions.len(), 2);
+        // 優先フィールドにヒットがなければ通常どおり選抜される(フォールバック)
+        let selected = select(&axis, vec![title_only]);
+        let tags: Vec<&str> = selected.iter().map(|a| a.tag.0.as_str()).collect();
+        assert_eq!(tags, vec!["from_title"]);
+    }
+
+    #[test]
+    fn priority_field_exempts_rule_tag_candidates() {
+        let mut axis = axis("a", SelectionPolicy::Threshold, Some(0.7));
+        axis.priority_field = Some(FieldId("facility".to_string()));
+        let field_hit = Candidate {
+            tag: TagId("from_field".to_string()),
+            tag_min_confidence: None,
+            attributions: vec![attribution("facility", 1.0)],
+        };
+        let facts_only = Candidate {
+            tag: TagId("from_facts".to_string()),
+            tag_min_confidence: None,
+            attributions: vec![attribution(FIELD_FACTS, 1.0)],
+        };
+        // rule 型タグ(FIELD_FACTS 出自)の候補は優先フィールド制限で落ちない
+        let selected = select(&axis, vec![field_hit, facts_only]);
+        let tags: Vec<&str> = selected.iter().map(|a| a.tag.0.as_str()).collect();
+        assert_eq!(tags, vec!["from_facts", "from_field"]);
+    }
+
+    #[test]
+    fn priority_excluded_reports_dropped_tags_only_when_triggered() {
+        let mut priority_axis = axis("a", SelectionPolicy::Threshold, Some(0.7));
+        priority_axis.priority_field = Some(FieldId("facility".to_string()));
+        let field_hit = Candidate {
+            tag: TagId("from_field".to_string()),
+            tag_min_confidence: None,
+            attributions: vec![attribution("facility", 1.0)],
+        };
+        let title_only = Candidate {
+            tag: TagId("from_title".to_string()),
+            tag_min_confidence: None,
+            attributions: vec![attribution("title", 0.9)],
+        };
+        // 制限発動時: 除外されるタグだけが返る
+        let excluded = priority_excluded(&priority_axis, &[field_hit, title_only.clone()]);
+        assert_eq!(excluded, vec![TagId("from_title".to_string())]);
+        // 優先フィールドにヒットがなければ発動しない
+        assert!(priority_excluded(&priority_axis, std::slice::from_ref(&title_only)).is_empty());
+        // priority_field 未設定の軸では常に空
+        let plain = axis("a", SelectionPolicy::Threshold, Some(0.7));
+        assert!(priority_excluded(&plain, &[title_only]).is_empty());
     }
 
     #[test]

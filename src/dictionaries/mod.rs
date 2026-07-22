@@ -25,6 +25,8 @@
 //!     min_confidence: Some(0.7),
 //!     collect_unmatched: false,
 //!     unmatched_suffixes: Vec::new(),
+//!     priority_field: None,
+//!     match_fields: Vec::new(),
 //! };
 //! let tag = TagDef {
 //!     id: TagId("engineer".into()),
@@ -43,11 +45,12 @@
 //! # }
 //! ```
 //!
-//! YAML から読み込む場合は [`load_axes`] / [`load_tags`] / [`load_normalize_table`]
-//! (文字列からは [`parse_axes`] / [`parse_tags`] / [`parse_normalize_table`])を使う。
+//! YAML から読み込む場合は [`load_axes`] / [`load_tags`] / [`load_fields`] /
+//! [`load_normalize_table`] を、文字列からは [`parse_axes`] / [`parse_tags`] /
+//! [`parse_fields`] / [`parse_normalize_table`] を使う。
 
 use crate::error::DictionaryError;
-use crate::models::{AxisId, RuleId, TagId};
+use crate::models::{AxisId, FieldId, RuleId, TagId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -79,6 +82,39 @@ pub struct AxisConfig {
     pub collect_unmatched: bool,
     /// 未マッチ候補抽出に使うサフィックス一覧(§4.0、P2 で使用)。
     pub unmatched_suffixes: Vec<String>,
+    /// 優先フィールド。指定フィールド由来のヒットを持つ候補が 1 つでもあるとき、
+    /// そのフィールド由来の出自を持たない候補を選抜前に落とす
+    /// (例: 施設欄にヒットがあるときはタイトル由来の施設ヒットを採用しない)。
+    /// 指定フィールドにヒットがなければ通常どおり全候補から選抜する。
+    ///
+    /// rule 型タグ([`crate::models::FIELD_FACTS`] 出自)由来の候補はテキスト欄の
+    /// 出自を持たないため、この制限の対象外(落とさない)。指定フィールドのヒットが
+    /// 閾値未達(penalize 減点後等)でも「ヒットあり」として扱われ、他欄由来の候補への
+    /// フォールバックはしない(fail-closed)。
+    /// 宣言済みフィールド([`FieldConfig`])に実在するかは
+    /// [`crate::pipeline::Pipeline::new`] で検証される。
+    pub priority_field: Option<FieldId>,
+    /// この軸が照合対象にするフィールドの限定(空 = 宣言済み全フィールドを対象)。
+    /// 非空のとき、列挙されていない欄のヒットはこの軸の候補にならない
+    /// (例: 雇用形態軸を雇用形態欄のみに限定し、本文の将来形言及を拾わない)。
+    /// rule 型タグ([`crate::models::FIELD_FACTS`] 出自)はテキスト照合ではないため
+    /// この限定の対象外。列挙 ID の実在と `priority_field` との整合は
+    /// [`crate::pipeline::Pipeline::new`] で検証される。
+    pub match_fields: Vec<FieldId>,
+}
+
+/// 照合対象フィールドの宣言(1 欄分)。欄の集合・基礎点は呼び出し側が宣言し、
+/// core は欄の意味を知らない。検証([`crate::pipeline::Pipeline::new`])を通った
+/// フィールドのみが照合走査の対象になる。
+#[derive(Debug, Clone)]
+pub struct FieldConfig {
+    /// 欄 ID([`crate::models::RawJob::fields`] のキーと突き合わせる)。
+    /// 予約 ID [`crate::models::FIELD_FACTS`] は宣言できない。
+    pub id: FieldId,
+    /// この欄でヒットしたときの基礎点(§5.4)。0.0..=1.0。
+    pub base_confidence: f64,
+    /// 未マッチ候補の収集(§5.4)でこの欄を走査対象にするか。
+    pub collect_unmatched: bool,
 }
 
 /// 同義語エントリ(§4.1)。一意 ID を持ち、誤爆発覚時はこの ID 単位で無効化 → 再処理する。
@@ -286,7 +322,7 @@ fn validate_axes(axes: &[AxisConfig]) -> Result<(), DictionaryError> {
             )));
         }
         if let Some(min) = axis.min_confidence {
-            validate_confidence(min, &format!("軸 {}", axis.id))?;
+            validate_confidence(min, &format!("軸 {}: min_confidence", axis.id))?;
         }
         match axis.selection {
             SelectionPolicy::TopN { max_count } => {
@@ -365,7 +401,10 @@ fn validate_axis_tags(axis: &AxisConfig, tags: &[TagDef]) -> Result<(), Dictiona
             )));
         }
         if let Some(min) = tag.min_confidence {
-            validate_confidence(min, &format!("軸 {} のタグ {}", axis.id, tag.id))?;
+            validate_confidence(
+                min,
+                &format!("軸 {} のタグ {}: min_confidence", axis.id, tag.id),
+            )?;
         }
         // top_n の選抜は軸の min_confidence のみを用いる(§5.4)。タグ個別指定は
         // 黙って無視される誤設定(fail-open)になるため、ロード時に拒否して顕在化させる
@@ -433,11 +472,12 @@ fn validate_global_synonym_ids(tags: &[Vec<TagDef>]) -> Result<(), DictionaryErr
     Ok(())
 }
 
-/// 信頼度の値域検証(0.0..=1.0)。NaN は範囲比較で自然に弾かれる。
-fn validate_confidence(value: f64, context: &str) -> Result<(), DictionaryError> {
+/// 信頼度の値域検証(0.0..=1.0)。NaN・±∞ は範囲比較で自然に弾かれる。
+/// `context` にはエラーメッセージの主語(欄名まで)を渡す。
+pub(crate) fn validate_confidence(value: f64, context: &str) -> Result<(), DictionaryError> {
     if !(0.0..=1.0).contains(&value) {
         return Err(DictionaryError::Validation(format!(
-            "{context}: min_confidence は 0.0..=1.0 が必要です(実際: {value})"
+            "{context} は 0.0..=1.0 が必要です(実際: {value})"
         )));
     }
     Ok(())
@@ -462,6 +502,27 @@ struct AxisYaml {
     collect_unmatched: bool,
     #[serde(default)]
     unmatched_suffixes: Vec<String>,
+    /// 任意のフィールド ID 文字列を受ける。宣言済みフィールドに実在するかの検証は
+    /// [`crate::pipeline::Pipeline::new`] が行う。
+    priority_field: Option<String>,
+    /// 任意のフィールド ID 文字列を受ける(検証は同上)。
+    #[serde(default)]
+    match_fields: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldsFileYaml {
+    fields: Vec<FieldYaml>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldYaml {
+    id: String,
+    base_confidence: f64,
+    #[serde(default)]
+    collect_unmatched: bool,
 }
 
 #[derive(Deserialize)]
@@ -563,9 +624,40 @@ pub fn parse_axes(yaml: &str, origin: &str) -> Result<Vec<AxisConfig>, Dictionar
                 min_confidence: axis.min_confidence,
                 collect_unmatched: axis.collect_unmatched,
                 unmatched_suffixes: axis.unmatched_suffixes,
+                priority_field: axis.priority_field.map(FieldId),
+                match_fields: axis.match_fields.into_iter().map(FieldId).collect(),
             })
         })
         .collect()
+}
+
+/// 照合対象フィールド宣言 YAML(`fields.yaml`)を解析する。
+/// `origin` はエラーメッセージ用のファイル名等。
+///
+/// 形式(`collect_unmatched` 省略時は `false`):
+///
+/// ```yaml
+/// fields:
+///   - {id: title, base_confidence: 0.9, collect_unmatched: true}
+///   - {id: body, base_confidence: 0.6}
+/// ```
+///
+/// ID の重複・値域・予約 ID などの意味検証は [`crate::pipeline::Pipeline::new`] が行う。
+///
+/// # Errors
+///
+/// YAML の型・必須欄違反は [`DictionaryError::Yaml`] を返す。
+pub fn parse_fields(yaml: &str, origin: &str) -> Result<Vec<FieldConfig>, DictionaryError> {
+    let file: FieldsFileYaml = parse_yaml(yaml, origin)?;
+    Ok(file
+        .fields
+        .into_iter()
+        .map(|field| FieldConfig {
+            id: FieldId(field.id),
+            base_confidence: field.base_confidence,
+            collect_unmatched: field.collect_unmatched,
+        })
+        .collect())
 }
 
 /// タグ定義 YAML(§4.1)を解析する。`origin` はエラーメッセージ用のファイル名等。
@@ -697,6 +789,15 @@ pub fn load_axes(path: &Path) -> Result<Vec<AxisConfig>, DictionaryError> {
 /// 読み込み失敗は [`DictionaryError::Io`]、解析失敗は [`parse_tags`] に準じる。
 pub fn load_tags(path: &Path) -> Result<Vec<TagDef>, DictionaryError> {
     parse_tags(&read_file(path)?, &path.display().to_string())
+}
+
+/// 照合対象フィールド宣言 YAML ファイルを読み込む。
+///
+/// # Errors
+///
+/// 読み込み失敗は [`DictionaryError::Io`]、解析失敗は [`parse_fields`] に準じる。
+pub fn load_fields(path: &Path) -> Result<Vec<FieldConfig>, DictionaryError> {
+    parse_fields(&read_file(path)?, &path.display().to_string())
 }
 
 /// 表記ゆれ置換テーブル YAML ファイルを読み込む。
@@ -1074,6 +1175,7 @@ axes:
   - id: axis_b
     selection: threshold
     min_confidence: 0.8
+    priority_field: facility_field
 ";
 
     #[test]
@@ -1084,9 +1186,45 @@ axes:
         assert_eq!(axes[0].selection, SelectionPolicy::TopN { max_count: 2 });
         assert!(axes[0].collect_unmatched);
         assert_eq!(axes[0].unmatched_suffixes, vec!["員", "スタッフ"]);
+        assert_eq!(axes[0].priority_field, None);
         assert_eq!(axes[1].selection, SelectionPolicy::Threshold);
         assert_eq!(axes[1].min_confidence, Some(0.8));
         assert!(!axes[1].collect_unmatched);
+        assert_eq!(
+            axes[1].priority_field,
+            Some(FieldId("facility_field".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_axes_accepts_all_priority_field_variants() {
+        // 任意のフィールド ID 文字列を受ける(実在検証は Pipeline::new)
+        let yaml = "axes:\n  - id: a\n    selection: threshold\n    priority_field: title\n\
+                    \x20 - id: b\n    selection: threshold\n    priority_field: job\n\
+                    \x20 - id: c\n    selection: threshold\n    priority_field: employment\n";
+        let axes = parse_axes(yaml, "axes.yaml").unwrap();
+        assert_eq!(axes[0].priority_field, Some(FieldId("title".to_string())));
+        assert_eq!(axes[1].priority_field, Some(FieldId("job".to_string())));
+        assert_eq!(
+            axes[2].priority_field,
+            Some(FieldId("employment".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_axes_accepts_match_fields() {
+        let yaml = "axes:\n  - id: a\n    selection: threshold\n    match_fields: [employment, title]\n\
+                    \x20 - id: b\n    selection: threshold\n";
+        let axes = parse_axes(yaml, "axes.yaml").unwrap();
+        assert_eq!(
+            axes[0].match_fields,
+            vec![
+                FieldId("employment".to_string()),
+                FieldId("title".to_string())
+            ]
+        );
+        // 省略時は空 = 宣言済み全フィールドを照合対象にする
+        assert!(axes[1].match_fields.is_empty());
     }
 
     #[test]
@@ -1113,6 +1251,33 @@ axes:
         ));
         assert!(matches!(
             parse_axes(": not yaml :", "axes.yaml").unwrap_err(),
+            DictionaryError::Yaml { .. }
+        ));
+    }
+
+    #[test]
+    fn parse_fields_accepts_valid_yaml() {
+        let yaml = "fields:\n  - {id: title, base_confidence: 0.9, collect_unmatched: true}\n\
+                    \x20 - {id: body, base_confidence: 0.6}\n";
+        let fields = parse_fields(yaml, "fields.yaml").unwrap();
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields[0].id.0, "title");
+        assert!((fields[0].base_confidence - 0.9).abs() < f64::EPSILON);
+        assert!(fields[0].collect_unmatched);
+        assert_eq!(fields[1].id.0, "body");
+        // collect_unmatched 省略時は false
+        assert!(!fields[1].collect_unmatched);
+    }
+
+    #[test]
+    fn parse_fields_rejects_unknown_fields_and_bad_yaml() {
+        let unknown = "fields:\n  - {id: title, base_confidence: 0.9, typo: 1}\n";
+        assert!(matches!(
+            parse_fields(unknown, "fields.yaml").unwrap_err(),
+            DictionaryError::Yaml { .. }
+        ));
+        assert!(matches!(
+            parse_fields(": not yaml :", "fields.yaml").unwrap_err(),
             DictionaryError::Yaml { .. }
         ));
     }

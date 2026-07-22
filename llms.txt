@@ -1,11 +1,12 @@
 # tagpipe-core
 
-> Dictionary-based, explainable / auditable tagging and attribute-extraction pipeline engine in Rust. Deterministic Aho-Corasick dictionary matching over a fixed Japanese-aware normalization chain (per-char NFKC, half-width kana composition, zero-width/format char removal, fixpoint replacement table, offset map back to original positions), per-axis selection policies (top_n / threshold), full provenance (rule ID, field, byte span, confidence) per assignment, and mechanical reprocessing via a canonical dictionary-hash `pipeline_version`. Not a probabilistic NER library — precision-first and fail-closed by design.
+> Dictionary-based, explainable / auditable tagging and attribute-extraction pipeline engine in Rust. Deterministic Aho-Corasick dictionary matching over a fixed Japanese-aware normalization chain (per-char NFKC, half-width kana composition, zero-width/format char removal, fixpoint replacement table, offset map back to original positions), caller-declared matched fields with per-field base confidences (fields.yaml), per-axis selection policies (top_n / threshold, optional priority_field / match_fields restrictions), full provenance (rule ID, field, byte span, confidence) per assignment, and mechanical reprocessing via a canonical dictionary-hash `pipeline_version`. Not a probabilistic NER library — precision-first and fail-closed by design.
 
 Key facts:
-- Industry-agnostic: domain concepts (occupations, facility types, …) are just "axes" declared in YAML; no domain vocabulary in the API.
+- Industry-agnostic: domain concepts (occupations, facility types, …) are just "axes" declared in YAML; even the set of matched record fields (IDs + base confidences) is declared by the caller (FieldConfig / fields.yaml); no domain vocabulary in the API.
 - Dictionaries: axes + tags + synonyms, each synonym has a unique ID; `enabled: false` retracts it everywhere after reprocessing.
-- MSRV: Rust 1.88 (edition 2024). License: Apache-2.0.
+- Axis options: priority_field (when the named field has a hit, candidates without one are dropped before selection; rule-tag candidates exempt) and match_fields (restrict an axis to the listed fields).
+- MSRV: Rust 1.88 (edition 2024). License: MIT OR Apache-2.0 (dual).
 
 ## Docs
 
@@ -16,11 +17,11 @@ Key facts:
 ## Source map
 
 - [src/lib.rs](src/lib.rs): crate overview + end-to-end quick-start doctest
-- [src/models.rs](src/models.rs): RawJob / ExtractedJob / Assignment / Attribution, newtype IDs (SourceId, AxisId, TagId, RuleId)
+- [src/models.rs](src/models.rs): RawJob (fields: BTreeMap<FieldId, String>) / ExtractedJob / Assignment / Attribution, newtype IDs (SourceId, AxisId, TagId, RuleId, FieldId)
 - [src/normalize/mod.rs](src/normalize/mod.rs): normalization chain + OffsetMap (normalized span -> original span)
-- [src/dictionaries/mod.rs](src/dictionaries/mod.rs): axis/tag/synonym schema, YAML loaders, semantic validation
+- [src/dictionaries/mod.rs](src/dictionaries/mod.rs): axis/tag/synonym/field-declaration schema (FieldConfig), YAML loaders, semantic validation
 - [src/extract/mod.rs](src/extract/mod.rs): single daachorse automaton, per-axis leftmost-longest resolution
-- [src/score/mod.rs](src/score/mod.rs): field base confidences (1.0/0.9/0.6), top_n / threshold selection, fail-closed
+- [src/score/mod.rs](src/score/mod.rs): top_n / threshold selection with caller-declared base confidences, priority_field restriction, fail-closed
 - [src/score/context.rs](src/score/context.rs): context filters (reject / penalize x0.3 within +-N chars of a hit, per-axis)
 - [src/audit/mod.rs](src/audit/mod.rs): ExplainReport — every hit with rule ID, context snippet, filter events, verdict (incl. rule-tag evaluations)
 - [src/extract/rule_engine.rs](src/extract/rule_engine.rs): rule-tag expression engine (comparison + arithmetic only; caller-supplied numeric Facts; no fact -> no tag)
@@ -32,4 +33,4 @@ Key facts:
 ## Development
 
 - [AGENTS.md](AGENTS.md): build/test commands, quality gates, invariants for contributors and AI agents
-- Gates: `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` (pedantic) / `cargo test` / `cargo machete` / `cargo llvm-cov --fail-under-lines 100`
+- Gates: `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` (pedantic) / `cargo test` / `cargo doc --no-deps` / `cargo machete` / `cargo llvm-cov --fail-under-functions 100 --fail-uncovered-lines 1` / MSRV (1.88) build & test job

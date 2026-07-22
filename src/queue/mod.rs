@@ -189,7 +189,7 @@ mod tests {
         use crate::dictionaries::{DictionarySet, SelectionPolicy};
         use crate::models::AxisId;
         use crate::pipeline::{Pipeline, PipelineConfig};
-        use crate::testutil::{axis, raw_job, synonym, tag};
+        use crate::testutil::{axis, field_configs, raw_job, synonym, tag};
 
         let dicts = DictionarySet::new(
             vec![axis(
@@ -203,9 +203,11 @@ mod tests {
             )],
         )
         .unwrap();
+        let fields = field_configs();
         let build = |code_version: &str| {
             Pipeline::new(&PipelineConfig {
                 dictionaries: &dicts,
+                fields: &fields,
                 replacement_rules: &[],
                 context_filters: &[],
                 rule_tags: &[],

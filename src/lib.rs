@@ -45,7 +45,7 @@
 //!
 //! ```
 //! use tagpipe_core::dictionaries::{self, DictionarySet};
-//! use tagpipe_core::models::{AxisId, RawJob, SourceId};
+//! use tagpipe_core::models::{AxisId, FieldId, RawJob, SourceId};
 //! use tagpipe_core::pipeline::{Pipeline, PipelineConfig};
 //!
 //! # fn main() -> Result<(), tagpipe_core::error::DictionaryError> {
@@ -69,9 +69,19 @@
 //! ",
 //!     "roles.yaml",
 //! )?;
+//! // 照合対象フィールド(欄 ID と基礎点)は呼び出し側が宣言する。core は欄を知らない
+//! let fields = dictionaries::parse_fields(
+//!     r"
+//! fields:
+//!   - {id: title, base_confidence: 0.9}
+//!   - {id: body, base_confidence: 0.6}
+//! ",
+//!     "fields.yaml",
+//! )?;
 //! let dicts = DictionarySet::new(axes, vec![(AxisId("role".into()), tags)])?;
 //! let pipeline = Pipeline::new(&PipelineConfig {
 //!     dictionaries: &dicts,
+//!     fields: &fields,        // 照合対象フィールドの宣言
 //!     replacement_rules: &[], // 表記ゆれ置換テーブル(§5.2)
 //!     context_filters: &[],   // 文脈フィルタ(§4.4)
 //!     rule_tags: &[],         // rule 型タグ(§4.3)
@@ -84,12 +94,10 @@
 //!     source_id: SourceId("csv:example".into()),
 //!     external_id: "J001".into(),
 //!     fetched_at: chrono::Utc::now(),
-//!     title: "ｴﾝｼﾞﾆｱ募集".into(), // 半角カナも正規化されて照合される
-//!     job_field: None,
-//!     facility_field: None,
-//!     salary_field: None,
-//!     location_field: None,
-//!     body: String::new(),
+//!     fields: std::collections::BTreeMap::from([
+//!         // 半角カナも正規化されて照合される
+//!         (FieldId("title".into()), "ｴﾝｼﾞﾆｱ募集".to_string()),
+//!     ]),
 //!     raw_payload: serde_json::Value::Null,
 //! };
 //! let extracted = pipeline.process(job);
@@ -97,6 +105,7 @@
 //! let assignment = &extracted.assignments[0];
 //! assert_eq!(assignment.tag.0, "engineer");
 //! // 付与には必ず出自(どの欄・どの位置・どの表現・どのルール)が残る
+//! assert_eq!(assignment.attributions[0].field.0, "title");
 //! assert_eq!(assignment.attributions[0].matched_surface, "エンジニア");
 //! assert_eq!(assignment.attributions[0].rule_id.0, "r_001");
 //! # Ok(())

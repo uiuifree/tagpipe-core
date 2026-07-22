@@ -11,14 +11,16 @@ use crate::audit::{
     RuleExplain, RuleOutcome,
 };
 use crate::dictionaries::{
-    AxisConfig, ContextFilter, DictionarySet, FilterAction, RuleTagDef, SelectionPolicy,
-    validate_rule_tags,
+    AxisConfig, ContextFilter, DictionarySet, FieldConfig, FilterAction, RuleTagDef,
+    SelectionPolicy, validate_rule_tags,
 };
 use crate::error::DictionaryError;
 use crate::extract::rule_engine::{Facts, RuleExpr};
 use crate::extract::{MatchHit, Matcher};
 use crate::models::RuleId;
-use crate::models::{Assignment, Attribution, AxisId, ExtractedJob, FieldKind, RawJob, TagId};
+use crate::models::{
+    Assignment, Attribution, AxisId, ExtractedJob, FIELD_FACTS, FieldId, RawJob, TagId,
+};
 use crate::normalize::{NormalizeChain, NormalizedText};
 use crate::publish;
 use crate::score::context::{FilterEvent, FilterSet, expand_span_by_chars};
@@ -31,6 +33,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct PipelineConfig<'a> {
     /// 検証済みの辞書一式(軸 + keyword 型タグ)。
     pub dictionaries: &'a DictionarySet,
+    /// 照合対象フィールドの宣言(欄 ID・基礎点、宣言順に走査)。
+    /// 欄の集合と意味は呼び出し側が決め、core は欄を知らない。
+    pub fields: &'a [FieldConfig],
     /// 表記ゆれ置換テーブル(§5.2 手順 3)。
     pub replacement_rules: &'a [crate::normalize::ReplacementRule],
     /// 文脈フィルタ(§4.4)。
@@ -66,6 +71,8 @@ pub struct Pipeline {
     filters: FilterSet,
     rule_tags: Vec<CompiledRuleTag>,
     axes: Vec<AxisConfig>,
+    /// 照合対象フィールドの宣言(宣言順に走査)。
+    fields: Vec<FieldConfig>,
     /// 軸 → タグ → タグ個別の信頼度下限(個別指定を持つタグのみ保持)。
     tag_min_confidence: BTreeMap<AxisId, BTreeMap<TagId, f64>>,
     /// (軸, タグ) → 選抜で適用される信頼度下限(§5.4)。explain の判定用に構築時へ確定。
@@ -86,9 +93,14 @@ impl std::fmt::Debug for Pipeline {
     }
 }
 
+/// rule 型タグ由来の出自の信頼度。構造化値由来のため 1.0 固定。
+const RULE_TAG_CONFIDENCE: f64 = 1.0;
+
 /// 1 入力欄の走査結果(process / explain 共通の中間表現)。
-struct ScannedField {
-    kind: FieldKind,
+/// `field_id` はパイプラインのフィールド宣言を借用し、出自の生成時のみ複製する。
+struct ScannedField<'a> {
+    field_id: &'a FieldId,
+    collect_unmatched: bool,
     normalized: NormalizedText,
     hits: Vec<ScannedHit>,
 }
@@ -107,10 +119,11 @@ impl Pipeline {
     ///
     /// # Errors
     ///
-    /// 置換テーブル・文脈フィルタ・rule 型タグの検証、オートマトン構築、
+    /// フィールド宣言・置換テーブル・文脈フィルタ・rule 型タグの検証、オートマトン構築、
     /// 軸 ID の不整合は [`DictionaryError`] を返す。
     pub fn new(config: &PipelineConfig) -> Result<Self, DictionaryError> {
         let dicts = config.dictionaries;
+        validate_fields(config.fields, dicts.axes())?;
         let chain = NormalizeChain::new(config.replacement_rules)?;
         let matcher = Matcher::build(dicts, &chain)?;
         for filter in config.context_filters {
@@ -128,6 +141,7 @@ impl Pipeline {
         let version = publish::pipeline_version(
             config.code_version,
             dicts,
+            config.fields,
             config.replacement_rules,
             config.context_filters,
             config.rule_tags,
@@ -168,6 +182,7 @@ impl Pipeline {
             filters,
             rule_tags,
             axes: dicts.axes().to_vec(),
+            fields: config.fields.to_vec(),
             tag_min_confidence,
             applicable_min,
             version,
@@ -221,6 +236,8 @@ impl Pipeline {
             .iter()
             .map(|assignment| (assignment.axis.clone(), assignment.tag.clone()))
             .collect();
+        // 優先フィールド制限で選抜前に除外された候補(棄却理由の忠実な表示に使う、§5.8)
+        let priority_dropped = self.priority_dropped(&scanned, &rule_scans);
         // タグ単位の候補信頼度(閾値未達か top_n 落ちかの判別に使う)
         let mut candidate_confidence: BTreeMap<(AxisId, TagId), f64> = BTreeMap::new();
         for field in &scanned {
@@ -235,13 +252,20 @@ impl Pipeline {
             .map(|field| {
                 let text = field.normalized.text();
                 FieldExplain {
-                    field: field.kind,
+                    field: field.field_id.clone(),
                     normalized_text: text.to_string(),
                     hits: field
                         .hits
                         .iter()
                         .map(|scanned_hit| {
-                            self.explain_hit(scanned_hit, text, &selected, &candidate_confidence)
+                            self.explain_hit(
+                                field.field_id,
+                                scanned_hit,
+                                text,
+                                &selected,
+                                &priority_dropped,
+                                &candidate_confidence,
+                            )
                         })
                         .collect(),
                 }
@@ -259,7 +283,7 @@ impl Pipeline {
                         } else {
                             let meets = self
                                 .applicable_min(&scan.axis, &scan.tag)
-                                .is_some_and(|min| score::BASE_CONFIDENCE_STRUCTURED_FIELD >= min);
+                                .is_some_and(|min| RULE_TAG_CONFIDENCE >= min);
                             if meets {
                                 RuleOutcome::NotSelected
                             } else {
@@ -302,11 +326,12 @@ impl Pipeline {
             .collect()
     }
 
-    /// `collect_unmatched: true` の軸で付与ゼロの場合、タイトル・職種欄から
-    /// 未知の候補表現を収集する(§5.4。Sudachi 導入まではサフィックス・ヒューリスティック)。
+    /// `collect_unmatched: true` の軸で付与ゼロの場合、`collect_unmatched: true` を
+    /// 宣言した欄([`FieldConfig`])から未知の候補表現を収集する
+    /// (§5.4。Sudachi 導入まではサフィックス・ヒューリスティック)。
     fn collect_unmatched(
         &self,
-        scanned: &[ScannedField],
+        scanned: &[ScannedField<'_>],
         assignments: &[Assignment],
     ) -> Vec<String> {
         let mut collected = BTreeSet::new();
@@ -314,10 +339,7 @@ impl Pipeline {
             if assignments.iter().any(|a| a.axis == axis.id) {
                 continue;
             }
-            for field in scanned
-                .iter()
-                .filter(|f| matches!(f.kind, FieldKind::Title | FieldKind::JobField))
-            {
+            for field in scanned.iter().filter(|f| f.collect_unmatched) {
                 for candidate in crate::queue::collect_candidates(
                     field.normalized.text(),
                     &axis.unmatched_suffixes,
@@ -331,16 +353,17 @@ impl Pipeline {
         collected.into_iter().collect()
     }
 
-    /// 全入力欄を走査し、辞書ヒットと文脈フィルタ適用結果を集める。
-    fn scan(&self, raw: &RawJob) -> Vec<ScannedField> {
+    /// 宣言済みフィールドを宣言順に走査し、辞書ヒットと文脈フィルタ適用結果を集める。
+    /// 宣言外の欄([`RawJob::fields`] にあっても [`FieldConfig`] にない欄)は照合しない。
+    fn scan(&self, raw: &RawJob) -> Vec<ScannedField<'_>> {
         let mut scanned = Vec::new();
-        for kind in FieldKind::ALL {
-            let Some(content) = field_content(kind, raw) else {
+        for field in &self.fields {
+            let Some(content) = raw.fields.get(&field.id) else {
                 continue;
             };
             let normalized = self.chain.normalize(content);
             let filter_matches = self.filters.scan(normalized.text());
-            let base_confidence = score::base_confidence(kind);
+            let base_confidence = field.base_confidence;
             let hits = self
                 .matcher
                 .find(normalized.text())
@@ -373,7 +396,8 @@ impl Pipeline {
                 })
                 .collect();
             scanned.push(ScannedField {
-                kind,
+                field_id: &field.id,
+                collect_unmatched: field.collect_unmatched,
                 normalized,
                 hits,
             });
@@ -381,30 +405,34 @@ impl Pipeline {
         scanned
     }
 
-    /// 走査結果から選抜を行い、確定した付与を返す(process / explain 共通)。
-    fn select_assignments(
+    /// 走査結果と rule 評価から、軸ごとの選抜候補を束ねる(process / explain 共通)。
+    fn candidates_by_axis(
         &self,
-        scanned: &[ScannedField],
+        scanned: &[ScannedField<'_>],
         rule_scans: &[RuleScan],
-    ) -> Vec<Assignment> {
+    ) -> BTreeMap<AxisId, Vec<Candidate>> {
         let mut grouped: BTreeMap<(AxisId, TagId), Vec<Attribution>> = BTreeMap::new();
-        // rule 型タグ: 条件成立時のみ、構造化値由来(信頼度 1.0)の出自として合流する
+        // rule 型タグ: 条件成立時のみ、構造化値由来(信頼度 1.0 固定)の出自として合流する
         for scan in rule_scans.iter().filter(|scan| scan.result == Some(true)) {
             grouped
                 .entry((scan.axis.clone(), scan.tag.clone()))
                 .or_default()
                 .push(Attribution {
-                    field: FieldKind::Facts,
+                    field: FieldId(FIELD_FACTS.to_string()),
                     span: (0, 0),
                     matched_surface: scan.evaluated.clone(),
                     rule_id: scan.rule_id.clone(),
-                    confidence: score::base_confidence(FieldKind::Facts),
+                    confidence: RULE_TAG_CONFIDENCE,
                     context_filters: Vec::new(),
                 });
         }
         for field in scanned {
             for scanned_hit in field.hits.iter().filter(|hit| !hit.rejected) {
                 let hit = &scanned_hit.hit;
+                // 軸の match_fields 限定(非空なら列挙欄のヒットのみ候補にする)
+                if !self.axis_accepts_field(&hit.axis, field.field_id) {
+                    continue;
+                }
                 let mut applied: Vec<_> = scanned_hit
                     .events
                     .iter()
@@ -416,7 +444,7 @@ impl Pipeline {
                     .entry((hit.axis.clone(), hit.tag.clone()))
                     .or_default()
                     .push(Attribution {
-                        field: field.kind,
+                        field: field.field_id.clone(),
                         span: hit.span,
                         matched_surface: hit.surface.clone(),
                         rule_id: hit.rule.clone(),
@@ -438,6 +466,16 @@ impl Pipeline {
                 attributions,
             });
         }
+        by_axis
+    }
+
+    /// 走査結果から選抜を行い、確定した付与を返す(process / explain 共通)。
+    fn select_assignments(
+        &self,
+        scanned: &[ScannedField<'_>],
+        rule_scans: &[RuleScan],
+    ) -> Vec<Assignment> {
+        let mut by_axis = self.candidates_by_axis(scanned, rule_scans);
         let mut assignments: Vec<Assignment> = Vec::new();
         for axis in &self.axes {
             if let Some(candidates) = by_axis.remove(&axis.id) {
@@ -447,20 +485,57 @@ impl Pipeline {
         assignments
     }
 
+    /// 軸が指定フィールドのヒットを候補にするか(`match_fields` の限定判定)。
+    /// 限定が空の軸(および未知の軸)は全宣言フィールドを対象にする。
+    fn axis_accepts_field(&self, axis_id: &AxisId, field_id: &FieldId) -> bool {
+        self.axes
+            .iter()
+            .find(|axis| axis.id == *axis_id)
+            .is_none_or(|axis| axis.match_fields.is_empty() || axis.match_fields.contains(field_id))
+    }
+
+    /// 優先フィールド制限で選抜前に除外された (軸, タグ) の集合(explain の判定内訳用)。
+    /// 除外判定は [`score::priority_excluded`] に一元化されており、
+    /// [`Pipeline::select_assignments`] と同一の意味論で判定される。
+    fn priority_dropped(
+        &self,
+        scanned: &[ScannedField<'_>],
+        rule_scans: &[RuleScan],
+    ) -> BTreeSet<(AxisId, TagId)> {
+        let by_axis = self.candidates_by_axis(scanned, rule_scans);
+        self.axes
+            .iter()
+            .filter_map(|axis| by_axis.get(&axis.id).map(|candidates| (axis, candidates)))
+            .flat_map(|(axis, candidates)| {
+                score::priority_excluded(axis, candidates)
+                    .into_iter()
+                    .map(|tag| (axis.id.clone(), tag))
+            })
+            .collect()
+    }
+
     /// ヒット 1 件分の explain エントリを組み立てる。
     fn explain_hit(
         &self,
+        field_id: &FieldId,
         scanned_hit: &ScannedHit,
         text: &str,
         selected: &BTreeSet<(AxisId, TagId)>,
+        priority_dropped: &BTreeSet<(AxisId, TagId)>,
         candidate_confidence: &BTreeMap<(AxisId, TagId), f64>,
     ) -> HitExplain {
         let hit = &scanned_hit.hit;
         let key = (hit.axis.clone(), hit.tag.clone());
-        let outcome = if scanned_hit.rejected {
+        let outcome = if !self.axis_accepts_field(&hit.axis, field_id) {
+            // 軸の match_fields 限定により、この欄のヒットはそもそも候補にならない
+            HitOutcome::FieldFiltered
+        } else if scanned_hit.rejected {
             HitOutcome::RejectedByFilter
         } else if selected.contains(&key) {
             HitOutcome::Assigned
+        } else if priority_dropped.contains(&key) {
+            // 優先フィールド制限は閾値判定より前に適用される(select と同順)
+            HitOutcome::PriorityFiltered
         } else {
             let confidence = candidate_confidence
                 .get(&key)
@@ -550,18 +625,71 @@ fn compile_rule_tags(
     Ok(compiled)
 }
 
-/// [`FieldKind`] に対応する入力欄の内容を返す。
-/// 網羅 `match` により、[`FieldKind`] へ variant を追加した際に
-/// この対応表の更新がコンパイルエラーとして強制される([`FieldKind::ALL`] と対)。
-fn field_content(kind: FieldKind, raw: &RawJob) -> Option<&str> {
-    match kind {
-        FieldKind::Title => Some(raw.title.as_str()),
-        FieldKind::JobField => raw.job_field.as_deref(),
-        FieldKind::FacilityField => raw.facility_field.as_deref(),
-        FieldKind::Body => Some(raw.body.as_str()),
-        // Facts はテキスト欄ではない(rule 型タグ専用)
-        FieldKind::Facts => None,
+/// フィールド宣言と、各軸の優先フィールド参照の検証。
+fn validate_fields(fields: &[FieldConfig], axes: &[AxisConfig]) -> Result<(), DictionaryError> {
+    if fields.is_empty() {
+        return Err(DictionaryError::Validation(
+            "照合対象フィールドが 1 つも宣言されていません".to_string(),
+        ));
     }
+    let mut seen = BTreeSet::new();
+    for field in fields {
+        if field.id.0.is_empty() {
+            return Err(DictionaryError::Validation(
+                "フィールド ID が空です".to_string(),
+            ));
+        }
+        if !seen.insert(field.id.clone()) {
+            return Err(DictionaryError::Validation(format!(
+                "フィールド ID が重複: {}",
+                field.id
+            )));
+        }
+        if field.id.0 == FIELD_FACTS {
+            return Err(DictionaryError::Validation(format!(
+                "フィールド ID {FIELD_FACTS} は rule 型タグの出自用に予約されています"
+            )));
+        }
+        crate::dictionaries::validate_confidence(
+            field.base_confidence,
+            &format!("フィールド {}: base_confidence", field.id),
+        )?;
+    }
+    for axis in axes {
+        if let Some(priority) = &axis.priority_field
+            && !seen.contains(priority)
+        {
+            return Err(DictionaryError::Validation(format!(
+                "軸 {} の priority_field が未宣言のフィールド: {priority}",
+                axis.id
+            )));
+        }
+        let mut listed = BTreeSet::new();
+        for field in &axis.match_fields {
+            if !seen.contains(field) {
+                return Err(DictionaryError::Validation(format!(
+                    "軸 {} の match_fields に未宣言のフィールド: {field}",
+                    axis.id
+                )));
+            }
+            if !listed.insert(field.clone()) {
+                return Err(DictionaryError::Validation(format!(
+                    "軸 {} の match_fields にフィールドが重複: {field}",
+                    axis.id
+                )));
+            }
+        }
+        if let Some(priority) = &axis.priority_field
+            && !axis.match_fields.is_empty()
+            && !axis.match_fields.contains(priority)
+        {
+            return Err(DictionaryError::Validation(format!(
+                "軸 {} の priority_field({priority})が match_fields に含まれていません",
+                axis.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -571,7 +699,11 @@ mod tests {
     use crate::dictionaries::SelectionPolicy;
     use crate::models::RuleId;
     use crate::normalize::ReplacementRule;
-    use crate::testutil::{axis, raw_job, synonym, tag};
+    use crate::testutil::{axis, field_configs, raw_job, synonym, tag};
+
+    fn field_id(id: &str) -> FieldId {
+        FieldId(id.to_string())
+    }
 
     fn sample_dicts() -> DictionarySet {
         let mut strict_tag = tag("v_strict", "厳格", vec![synonym("在宅", "s_020")]);
@@ -638,9 +770,25 @@ mod tests {
     ) -> Result<Pipeline, DictionaryError> {
         Pipeline::new(&PipelineConfig {
             dictionaries: dicts,
+            fields: &field_configs(),
             replacement_rules: rules,
             context_filters: filters,
             rule_tags,
+            code_version: "test-code",
+        })
+    }
+
+    /// フィールド宣言だけ差し替えてパイプラインを組み立てる(検証テスト用)。
+    fn build_with_fields(
+        dicts: &DictionarySet,
+        fields: &[FieldConfig],
+    ) -> Result<Pipeline, DictionaryError> {
+        Pipeline::new(&PipelineConfig {
+            dictionaries: dicts,
+            fields,
+            replacement_rules: &[],
+            context_filters: &[],
+            rule_tags: &[],
             code_version: "test-code",
         })
     }
@@ -686,12 +834,12 @@ mod tests {
         let role = &result.assignments[0];
         assert_eq!(role.axis.0, "role");
         assert_eq!(role.tag.0, "r_engineer");
-        // Title + JobField + Body の 3 出自が 1 付与に束ねられる
+        // title + job + body の 3 出自が 1 付与に束ねられる
         assert_eq!(role.attributions.len(), 3);
-        let fields: Vec<FieldKind> = role.attributions.iter().map(|a| a.field).collect();
+        let fields: Vec<&FieldId> = role.attributions.iter().map(|a| &a.field).collect();
         assert_eq!(
             fields,
-            vec![FieldKind::Title, FieldKind::JobField, FieldKind::Body]
+            vec![&field_id("title"), &field_id("job"), &field_id("body")]
         );
         assert!((role.attributions[1].confidence - 1.0).abs() < f64::EPSILON);
         assert!(role.attributions[0].context_filters.is_empty());
@@ -823,12 +971,10 @@ mod tests {
         assert_eq!(attributions.len(), 2);
         let body = attributions
             .iter()
-            .find(|a| a.field == FieldKind::Body)
+            .find(|a| a.field == field_id("body"))
             .unwrap();
-        assert!(
-            (body.confidence - score::BASE_CONFIDENCE_BODY * score::CONTEXT_PENALIZE_FACTOR).abs()
-                < f64::EPSILON
-        );
+        // body 基礎点 0.6(field_configs)× penalize 係数
+        assert!((body.confidence - 0.6 * score::CONTEXT_PENALIZE_FACTOR).abs() < f64::EPSILON);
         assert_eq!(
             body.context_filters,
             vec![RuleId("ctx_welcome".to_string())]
@@ -880,6 +1026,231 @@ mod tests {
         assert_ne!(pipeline().version(), filtered_pipeline().version());
     }
 
+    // ---- フィールド宣言の検証 ----
+
+    fn field_config(id: &str, base_confidence: f64) -> FieldConfig {
+        FieldConfig {
+            id: field_id(id),
+            base_confidence,
+            collect_unmatched: false,
+        }
+    }
+
+    #[test]
+    fn empty_fields_fail_pipeline_construction() {
+        let err = build_with_fields(&sample_dicts(), &[]).unwrap_err();
+        assert!(err.to_string().contains("フィールドが 1 つも"));
+    }
+
+    #[test]
+    fn duplicate_field_id_fails_pipeline_construction() {
+        let fields = vec![field_config("title", 0.9), field_config("title", 0.8)];
+        let err = build_with_fields(&sample_dicts(), &fields).unwrap_err();
+        assert!(err.to_string().contains("フィールド ID が重複"));
+    }
+
+    #[test]
+    fn reserved_facts_field_id_fails_pipeline_construction() {
+        let fields = vec![field_config(FIELD_FACTS, 1.0)];
+        let err = build_with_fields(&sample_dicts(), &fields).unwrap_err();
+        assert!(err.to_string().contains("予約"));
+    }
+
+    #[test]
+    fn out_of_range_base_confidence_fails_pipeline_construction() {
+        for bad in [-0.1, 1.5, f64::NAN, f64::INFINITY] {
+            let fields = vec![field_config("title", bad)];
+            let err = build_with_fields(&sample_dicts(), &fields).unwrap_err();
+            assert!(err.to_string().contains("base_confidence は 0.0..=1.0"));
+        }
+    }
+
+    #[test]
+    fn empty_field_id_fails_pipeline_construction() {
+        let fields = vec![field_config("", 0.5)];
+        let err = build_with_fields(&sample_dicts(), &fields).unwrap_err();
+        assert!(err.to_string().contains("フィールド ID が空"));
+    }
+
+    #[test]
+    fn undeclared_priority_field_fails_pipeline_construction() {
+        let mut ghost = axis("role", SelectionPolicy::TopN { max_count: 1 }, Some(0.7));
+        ghost.priority_field = Some(field_id("ghost"));
+        let dicts = DictionarySet::new(
+            vec![ghost],
+            vec![(
+                AxisId("role".to_string()),
+                vec![tag(
+                    "r_engineer",
+                    "エンジニア",
+                    vec![synonym("エンジニア", "s_001")],
+                )],
+            )],
+        )
+        .unwrap();
+        let err = build_with_fields(&dicts, &field_configs()).unwrap_err();
+        assert!(err.to_string().contains("priority_field が未宣言"));
+    }
+
+    #[test]
+    fn undeclared_raw_field_is_not_scanned() {
+        // 宣言外の欄(RawJob.fields にだけある欄)は照合されず出自にもならない
+        let mut job = raw_job("タイトル", None, None, "");
+        job.fields
+            .insert(field_id("memo"), "エンジニア".to_string());
+        let result = pipeline().process(job);
+        assert!(result.assignments.is_empty());
+    }
+
+    // ---- 優先フィールド(§4.0)のパイプライン貫通 ----
+
+    /// 優先フィールド facility 付きの 1 軸(threshold)+ 2 タグのセット。
+    fn priority_dicts() -> DictionarySet {
+        let mut venue = axis("venue", SelectionPolicy::Threshold, Some(0.7));
+        venue.priority_field = Some(field_id("facility"));
+        DictionarySet::new(
+            vec![venue],
+            vec![(
+                AxisId("venue".to_string()),
+                vec![
+                    tag("v_factory", "工場", vec![synonym("工場", "s_101")]),
+                    tag("v_office", "オフィス", vec![synonym("オフィス", "s_102")]),
+                ],
+            )],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn priority_field_suppresses_other_field_candidates_through_pipeline() {
+        let pipeline = build(&priority_dicts(), &[], &[], &[]).unwrap();
+        // facility 欄に工場、title 欄にオフィス(0.9 ≥ 0.7 で単独なら付与される)
+        let job = raw_job("オフィス", None, Some("工場"), "");
+        let result = pipeline.process(job.clone());
+        let tags: Vec<&str> = result
+            .assignments
+            .iter()
+            .map(|a| a.tag.0.as_str())
+            .collect();
+        assert_eq!(tags, vec!["v_factory"]);
+
+        // explain では優先フィールド除外が閾値未達・top_n 落ちと区別して表示される
+        let report = pipeline.explain(&job);
+        let title = report
+            .fields
+            .iter()
+            .find(|field| field.field == field_id("title"))
+            .unwrap();
+        assert_eq!(title.hits[0].outcome, HitOutcome::PriorityFiltered);
+        let facility = report
+            .fields
+            .iter()
+            .find(|field| field.field == field_id("facility"))
+            .unwrap();
+        assert_eq!(facility.hits[0].outcome, HitOutcome::Assigned);
+
+        // facility 欄にヒットがなければフォールバックして title 由来が付与される
+        let fallback = pipeline.process(raw_job("オフィス", None, None, ""));
+        let tags: Vec<&str> = fallback
+            .assignments
+            .iter()
+            .map(|a| a.tag.0.as_str())
+            .collect();
+        assert_eq!(tags, vec!["v_office"]);
+    }
+
+    #[test]
+    fn priority_field_keeps_rule_tag_assignments_through_pipeline() {
+        // 優先フィールドにキーワードヒットがあっても rule 型タグ(facts 出自)は落ちない
+        let rules = vec![(
+            AxisId("venue".to_string()),
+            vec![rule_tag("v_large", "headcount >= 100")],
+        )];
+        let pipeline = build(&priority_dicts(), &[], &[], &rules).unwrap();
+        let job = raw_job("タイトル", None, Some("工場"), "");
+        let result = pipeline.process_with_facts(job, &facts(&[("headcount", 150.0)]));
+        let tags: Vec<&str> = result
+            .assignments
+            .iter()
+            .map(|a| a.tag.0.as_str())
+            .collect();
+        assert_eq!(tags, vec!["v_factory", "v_large"]);
+    }
+
+    // ---- 照合対象限定(match_fields、§4.0)のパイプライン貫通 ----
+
+    /// facility 欄のみを照合する 1 軸(threshold)のセット。
+    fn restricted_dicts() -> DictionarySet {
+        let mut work_style = axis("work_style", SelectionPolicy::Threshold, Some(0.6));
+        work_style.match_fields = vec![field_id("facility")];
+        DictionarySet::new(
+            vec![work_style],
+            vec![(
+                AxisId("work_style".to_string()),
+                vec![tag("w_fulltime", "常勤", vec![synonym("常勤", "s_201")])],
+            )],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn match_fields_limits_axis_to_listed_fields() {
+        let pipeline = build(&restricted_dicts(), &[], &[], &[]).unwrap();
+        // 列挙欄(facility)のヒットだけが候補になり、title・body のヒットは出自にもならない
+        let job = raw_job("常勤スタッフ募集", None, Some("常勤"), "常勤の職場です。");
+        let result = pipeline.process(job.clone());
+        assert_eq!(result.assignments.len(), 1);
+        let fields: Vec<&str> = result.assignments[0]
+            .attributions
+            .iter()
+            .map(|attribution| attribution.field.0.as_str())
+            .collect();
+        assert_eq!(fields, vec!["facility"]);
+
+        // explain では対象外フィールドのヒットとして区別される
+        let report = pipeline.explain(&job);
+        let title = report
+            .fields
+            .iter()
+            .find(|field| field.field == field_id("title"))
+            .unwrap();
+        assert_eq!(title.hits[0].outcome, HitOutcome::FieldFiltered);
+
+        // 列挙欄にヒットが無ければ何も付与されない(他欄へフォールバックしない)
+        let no_field =
+            pipeline.process(raw_job("常勤スタッフ募集", None, None, "常勤の職場です。"));
+        assert!(no_field.assignments.is_empty());
+    }
+
+    #[test]
+    fn match_fields_validation_fails_fast() {
+        let tags = |id: &str| {
+            vec![(
+                AxisId(id.to_string()),
+                vec![tag("t_only", "タグ", vec![synonym("表層", "s_301")])],
+            )]
+        };
+        // 未宣言フィールドの列挙
+        let mut ghost = axis("a", SelectionPolicy::Threshold, Some(0.6));
+        ghost.match_fields = vec![field_id("ghost")];
+        let dicts = DictionarySet::new(vec![ghost], tags("a")).unwrap();
+        let err = build_with_fields(&dicts, &field_configs()).unwrap_err();
+        assert!(err.to_string().contains("match_fields に未宣言"));
+        // 列挙の重複
+        let mut duplicated = axis("a", SelectionPolicy::Threshold, Some(0.6));
+        duplicated.match_fields = vec![field_id("title"), field_id("title")];
+        let dicts = DictionarySet::new(vec![duplicated], tags("a")).unwrap();
+        let err = build_with_fields(&dicts, &field_configs()).unwrap_err();
+        assert!(err.to_string().contains("match_fields にフィールドが重複"));
+        // priority_field が match_fields に含まれない矛盾設定
+        let mut conflicted = axis("a", SelectionPolicy::Threshold, Some(0.6));
+        conflicted.priority_field = Some(field_id("title"));
+        conflicted.match_fields = vec![field_id("body")];
+        let dicts = DictionarySet::new(vec![conflicted], tags("a")).unwrap();
+        let err = build_with_fields(&dicts, &field_configs()).unwrap_err();
+        assert!(err.to_string().contains("match_fields に含まれていません"));
+    }
+
     // ---- explain(§5.8) ----
 
     #[test]
@@ -902,7 +1273,7 @@ mod tests {
         );
 
         let title = &report.fields[0];
-        assert_eq!(title.field, FieldKind::Title);
+        assert_eq!(title.field, field_id("title"));
         let outcomes: Vec<HitOutcome> = title.hits.iter().map(|hit| hit.outcome).collect();
         assert_eq!(
             outcomes,
@@ -916,7 +1287,7 @@ mod tests {
         assert_eq!(title.hits[0].final_confidence, Some(0.9));
 
         let body = &report.fields[1];
-        assert_eq!(body.field, FieldKind::Body);
+        assert_eq!(body.field, field_id("body"));
         assert_eq!(body.hits[0].outcome, HitOutcome::BelowThreshold);
         // 文脈スニペットに周辺テキストが入る
         assert!(body.hits[0].context_snippet.contains("オフィスもあります"));
@@ -970,7 +1341,7 @@ mod tests {
         let assignment = &result.assignments[0];
         assert_eq!(assignment.tag.0, "v_large");
         let attribution = &assignment.attributions[0];
-        assert_eq!(attribution.field, FieldKind::Facts);
+        assert_eq!(attribution.field, field_id(FIELD_FACTS));
         assert_eq!(attribution.span, (0, 0));
         assert_eq!(attribution.rule_id.0, "rule:v_large");
         assert!(attribution.matched_surface.contains("headcount(150)"));

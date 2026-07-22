@@ -25,16 +25,19 @@
 //! # )?;
 //! # let dicts = DictionarySet::new(axes, vec![(AxisId("role".into()), tags)])?;
 //! // 同一の辞書内容からは常に同一のバージョンが得られる(再処理判定の基盤)
-//! let version = publish::pipeline_version("git-abc123", &dicts, &[], &[], &[]);
+//! let version = publish::pipeline_version("git-abc123", &dicts, &[], &[], &[], &[]);
 //! assert!(version.starts_with("git-abc123+dict-"));
-//! assert_eq!(version, publish::pipeline_version("git-abc123", &dicts, &[], &[], &[]));
+//! assert_eq!(
+//!     version,
+//!     publish::pipeline_version("git-abc123", &dicts, &[], &[], &[], &[])
+//! );
 //! # Ok(())
 //! # }
 //! ```
 
 use crate::dictionaries::{
-    AxisConfig, ContextFilter, DictionarySet, FilterAction, RuleTagDef, SelectionPolicy, Synonym,
-    TagDef,
+    AxisConfig, ContextFilter, DictionarySet, FieldConfig, FilterAction, RuleTagDef,
+    SelectionPolicy, Synonym, TagDef,
 };
 use crate::error::PublishError;
 use crate::models::AxisId;
@@ -108,6 +111,8 @@ fn hash_axis(hasher: &mut FnvHasher, axis: &AxisConfig) {
         min_confidence,
         collect_unmatched,
         unmatched_suffixes,
+        priority_field,
+        match_fields,
     } = axis;
     hash_str(hasher, &id.0);
     match selection {
@@ -123,6 +128,28 @@ fn hash_axis(hasher: &mut FnvHasher, axis: &AxisConfig) {
     for suffix in unmatched_suffixes {
         hash_str(hasher, suffix);
     }
+    match priority_field {
+        None => hasher.write(&[0]),
+        Some(field) => {
+            hasher.write(&[1]);
+            hash_str(hasher, &field.0);
+        }
+    }
+    hash_u64(hasher, match_fields.len() as u64);
+    for field in match_fields {
+        hash_str(hasher, &field.0);
+    }
+}
+
+fn hash_field(hasher: &mut FnvHasher, field: &FieldConfig) {
+    let FieldConfig {
+        id,
+        base_confidence,
+        collect_unmatched,
+    } = field;
+    hash_str(hasher, &id.0);
+    hash_u64(hasher, base_confidence.to_bits());
+    hash_bool(hasher, *collect_unmatched);
 }
 
 fn hash_tag(hasher: &mut FnvHasher, tag: &TagDef) {
@@ -193,11 +220,12 @@ fn hash_rule_tag(hasher: &mut FnvHasher, tag: &RuleTagDef) {
     hash_bool(hasher, *enabled);
 }
 
-/// 辞書一式・置換テーブル・文脈フィルタ・rule 型タグから決定的な `pipeline_version` を
-/// 算出する(§5.6)。
+/// 辞書一式・フィールド宣言・置換テーブル・文脈フィルタ・rule 型タグから決定的な
+/// `pipeline_version` を算出する(§5.6)。
 ///
 /// エンコードは正準(リトルエンディアン固定・長さ前置)のため、同一内容からは
 /// プラットフォーム・Rust バージョンを跨いでも同一のバージョンが得られる。
+/// フィールド宣言(欄 ID・基礎点・`collect_unmatched`)の変更もバージョンに反映される。
 ///
 /// `code_version` にはコード側のバージョンを呼び出し側が渡す。正規化チェーンの挙動は
 /// 依存クレート(unicode-normalization の Unicode 表など)にも左右されるため、
@@ -207,6 +235,7 @@ fn hash_rule_tag(hasher: &mut FnvHasher, tag: &RuleTagDef) {
 pub fn pipeline_version(
     code_version: &str,
     dicts: &DictionarySet,
+    fields: &[FieldConfig],
     rules: &[ReplacementRule],
     context_filters: &[ContextFilter],
     rule_tags: &[(AxisId, Vec<RuleTagDef>)],
@@ -219,6 +248,10 @@ pub fn pipeline_version(
         for tag in tags {
             hash_tag(&mut hasher, tag);
         }
+    }
+    hash_u64(&mut hasher, fields.len() as u64);
+    for field in fields {
+        hash_field(&mut hasher, field);
     }
     hash_u64(&mut hasher, rules.len() as u64);
     for rule in rules {
@@ -271,8 +304,8 @@ pub fn write_jsonl<W: Write>(writer: &mut W, jobs: &[ExtractedJob]) -> Result<()
 mod tests {
     use super::*;
     use crate::dictionaries::SelectionPolicy;
-    use crate::models::AxisId;
-    use crate::testutil::{axis, raw_job, synonym, tag};
+    use crate::models::{AxisId, FieldId};
+    use crate::testutil::{axis, field_configs, raw_job, synonym, tag};
 
     fn fnv64(bytes: &[u8]) -> u64 {
         let mut hasher = FnvHasher::default();
@@ -308,11 +341,43 @@ mod tests {
         DictionarySet::new(vec![axis], vec![(AxisId("b".to_string()), vec![strict])]).unwrap()
     }
 
+    /// 優先フィールドを付けた 1 軸のセットを組み立てる。
+    fn priority_set(priority: Option<&str>) -> DictionarySet {
+        let mut axis = axis("a", SelectionPolicy::Threshold, Some(0.7));
+        axis.priority_field = priority.map(|field| FieldId(field.to_string()));
+        DictionarySet::new(
+            vec![axis],
+            vec![(
+                AxisId("a".to_string()),
+                vec![tag("t1", "T1", vec![synonym("表層", "s_001")])],
+            )],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn pipeline_version_encodes_priority_field_variants() {
+        // 優先フィールドの有無・ID がすべて別バージョンになる(エンコード経路の一意性)
+        let versions: Vec<String> = [
+            None,
+            Some("title"),
+            Some("job"),
+            Some("facility"),
+            Some("employment"),
+            Some("body"),
+        ]
+        .into_iter()
+        .map(|priority| pipeline_version("code", &priority_set(priority), &[], &[], &[], &[]))
+        .collect();
+        let unique: std::collections::BTreeSet<&String> = versions.iter().collect();
+        assert_eq!(unique.len(), versions.len());
+    }
+
     #[test]
     fn pipeline_version_is_deterministic() {
         let rules = vec![];
-        let v1 = pipeline_version("abc123", &sample_set("エンジニア"), &rules, &[], &[]);
-        let v2 = pipeline_version("abc123", &sample_set("エンジニア"), &rules, &[], &[]);
+        let v1 = pipeline_version("abc123", &sample_set("エンジニア"), &[], &rules, &[], &[]);
+        let v2 = pipeline_version("abc123", &sample_set("エンジニア"), &[], &rules, &[], &[]);
         assert_eq!(v1, v2);
         assert!(v1.starts_with("abc123+dict-"));
     }
@@ -320,44 +385,100 @@ mod tests {
     #[test]
     fn pipeline_version_encoding_is_pinned() {
         // 正準エンコードの意図しない変更(=既存レコード全件の再処理化)を検知する固定値。
-        // エンコード仕様を意図して変えた場合のみ、この期待値を更新する
+        // エンコード仕様を意図して変えた場合のみ、この期待値を更新する。
+        // 入力は共有ヘルパーに依存せずここに固定し、フィクスチャ都合の変更でピン値が
+        // 動かないようにする(collect_unmatched の真偽両枝をエンコードに通す)
         let rules = vec![ReplacementRule {
             from: "サーバ".to_string(),
             to: "サーバー".to_string(),
         }];
+        let fields = vec![
+            FieldConfig {
+                id: FieldId("pinned_a".to_string()),
+                base_confidence: 0.9,
+                collect_unmatched: true,
+            },
+            FieldConfig {
+                id: FieldId("pinned_b".to_string()),
+                base_confidence: 0.6,
+                collect_unmatched: false,
+            },
+        ];
         assert_eq!(
-            pipeline_version("code", &sample_set("エンジニア"), &rules, &[], &[]),
-            "code+dict-e2e256c6fbce6ea3"
+            pipeline_version("code", &sample_set("エンジニア"), &fields, &rules, &[], &[]),
+            "code+dict-00845c1dbc3c5d09"
         );
+    }
+
+    #[test]
+    fn pipeline_version_changes_with_match_fields() {
+        // 軸の照合対象限定(match_fields)の有無・内容が別バージョンになる
+        let restricted = {
+            let mut axis = axis("a", SelectionPolicy::Threshold, Some(0.7));
+            axis.match_fields = vec![FieldId("employment".to_string())];
+            DictionarySet::new(
+                vec![axis],
+                vec![(
+                    AxisId("a".to_string()),
+                    vec![tag("t1", "T1", vec![synonym("表層", "s_001")])],
+                )],
+            )
+            .unwrap()
+        };
+        let unrestricted = priority_set(None);
+        assert_ne!(
+            pipeline_version("code", &restricted, &[], &[], &[], &[]),
+            pipeline_version("code", &unrestricted, &[], &[], &[], &[])
+        );
+    }
+
+    #[test]
+    fn pipeline_version_changes_when_fields_change() {
+        // フィールド宣言(基礎点・collect_unmatched・id)が変わるとバージョンが変わる
+        let set = sample_set("エンジニア");
+        let base = field_configs();
+        let mut renamed = field_configs();
+        renamed[0].id = FieldId("headline".to_string());
+        let mut rescored = field_configs();
+        rescored[0].base_confidence = 0.8;
+        let mut recollected = field_configs();
+        recollected[0].collect_unmatched = false;
+        let versions: Vec<String> = [base, renamed, rescored, recollected]
+            .iter()
+            .map(|fields| pipeline_version("code", &set, fields, &[], &[], &[]))
+            .collect();
+        let unique: std::collections::BTreeSet<&String> = versions.iter().collect();
+        assert_eq!(unique.len(), versions.len());
     }
 
     #[test]
     fn pipeline_version_covers_threshold_axes_and_per_tag_settings() {
         // Threshold 枝・collect_unmatched・unmatched_suffixes・タグ個別 min_confidence の
         // エンコード経路を通す
-        let v1 = pipeline_version("abc123", &threshold_set(), &[], &[], &[]);
+        let v1 = pipeline_version("abc123", &threshold_set(), &[], &[], &[], &[]);
         assert!(v1.starts_with("abc123+dict-"));
         assert_eq!(
             v1,
-            pipeline_version("abc123", &threshold_set(), &[], &[], &[])
+            pipeline_version("abc123", &threshold_set(), &[], &[], &[], &[])
         );
     }
 
     #[test]
     fn pipeline_version_changes_when_dictionary_changes() {
         let rules = vec![];
-        let v1 = pipeline_version("abc123", &sample_set("エンジニア"), &rules, &[], &[]);
-        let v2 = pipeline_version("abc123", &sample_set("技師"), &rules, &[], &[]);
+        let v1 = pipeline_version("abc123", &sample_set("エンジニア"), &[], &rules, &[], &[]);
+        let v2 = pipeline_version("abc123", &sample_set("技師"), &[], &rules, &[], &[]);
         assert_ne!(v1, v2);
     }
 
     #[test]
     fn pipeline_version_changes_when_rules_change() {
         let set = sample_set("エンジニア");
-        let v1 = pipeline_version("abc123", &set, &[], &[], &[]);
+        let v1 = pipeline_version("abc123", &set, &[], &[], &[], &[]);
         let v2 = pipeline_version(
             "abc123",
             &set,
+            &[],
             &[ReplacementRule {
                 from: "サーバ".to_string(),
                 to: "サーバー".to_string(),
@@ -379,11 +500,11 @@ mod tests {
             applies_to: vec![Axis("a".to_string())],
             window_chars: Some(10),
         };
-        let v1 = pipeline_version("abc123", &set, &[], &[], &[]);
-        let v2 = pipeline_version("abc123", &set, &[], std::slice::from_ref(&filter), &[]);
+        let v1 = pipeline_version("abc123", &set, &[], &[], &[], &[]);
+        let v2 = pipeline_version("abc123", &set, &[], &[], std::slice::from_ref(&filter), &[]);
         let mut widened = filter;
         widened.window_chars = None;
-        let v3 = pipeline_version("abc123", &set, &[], &[widened], &[]);
+        let v3 = pipeline_version("abc123", &set, &[], &[], &[widened], &[]);
         assert_ne!(v1, v2);
         assert_ne!(v2, v3);
     }
@@ -406,7 +527,10 @@ mod tests {
         assert_eq!(lines.len(), 2);
         for line in lines {
             let parsed: ExtractedJob = serde_json::from_str(line).unwrap();
-            assert_eq!(parsed.raw.title, "タイトル");
+            assert_eq!(
+                parsed.raw.fields.get(&FieldId("title".to_string())),
+                Some(&"タイトル".to_string())
+            );
         }
         assert!(text.ends_with('\n'));
     }

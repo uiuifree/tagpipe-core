@@ -1,0 +1,7 @@
+# テスト用の照合対象フィールド宣言(欄 ID・基礎点は呼び出し側が決める)。
+# src/testutil.rs の field_configs() もこのファイルを単一の情報源として読む
+fields:
+  - {id: title, base_confidence: 0.9, collect_unmatched: true}
+  - {id: job, base_confidence: 1.0, collect_unmatched: true}
+  - {id: facility, base_confidence: 1.0}
+  - {id: body, base_confidence: 0.6}
