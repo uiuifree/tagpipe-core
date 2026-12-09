@@ -19,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 thiserror = "2"
-daachorse = "1"
+daachorse = "5"
 chrono = { version = "0.4", features = ["serde"] }
 # NFKC 正規化(§5.2 手順1)に必須。標準ライブラリに NFKC がないため採用(小型・事実上の標準)
 unicode-normalization = "0.1"
