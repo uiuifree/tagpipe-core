@@ -1224,7 +1224,7 @@ axes:
             ]
         );
         // 省略時は空 = 宣言済み全フィールドを照合対象にする
-        assert!(axes[1].match_fields.is_empty());
+        assert_eq!(axes[1].match_fields, [] as [crate::models::FieldId; 0]);
     }
 
     #[test]
@@ -1346,7 +1346,7 @@ axes:
         assert_eq!(filters.len(), 2);
         assert_eq!(filters[0].id.0, "negation");
         assert_eq!(filters[0].action, FilterAction::Reject);
-        assert!(filters[0].applies_to.is_empty());
+        assert_eq!(filters[0].applies_to, [] as [crate::models::AxisId; 0]);
         assert_eq!(filters[0].window_chars, None);
         assert_eq!(filters[1].action, FilterAction::Penalize);
         assert_eq!(

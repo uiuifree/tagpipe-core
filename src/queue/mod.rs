@@ -132,9 +132,18 @@ mod tests {
     #[test]
     fn suffix_without_stem_is_ignored() {
         // サフィックスの直前が語幹文字でなければ候補にしない
-        assert!(collect_candidates("員を募集", &suffixes(&["員"])).is_empty());
-        assert!(collect_candidates("スタッフ急募", &suffixes(&["スタッフ"])).is_empty());
-        assert!(collect_candidates("なんでも", &suffixes(&[""])).is_empty());
+        assert_eq!(
+            collect_candidates("員を募集", &suffixes(&["員"])),
+            [] as [String; 0]
+        );
+        assert_eq!(
+            collect_candidates("スタッフ急募", &suffixes(&["スタッフ"])),
+            [] as [String; 0]
+        );
+        assert_eq!(
+            collect_candidates("なんでも", &suffixes(&[""])),
+            [] as [String; 0]
+        );
     }
 
     #[test]
