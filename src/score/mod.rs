@@ -224,10 +224,16 @@ mod tests {
         let excluded = priority_excluded(&priority_axis, &[field_hit, title_only.clone()]);
         assert_eq!(excluded, vec![TagId("from_title".to_string())]);
         // 優先フィールドにヒットがなければ発動しない
-        assert!(priority_excluded(&priority_axis, std::slice::from_ref(&title_only)).is_empty());
+        assert_eq!(
+            priority_excluded(&priority_axis, std::slice::from_ref(&title_only)),
+            [] as [crate::models::TagId; 0]
+        );
         // priority_field 未設定の軸では常に空
         let plain = axis("a", SelectionPolicy::Threshold, Some(0.7));
-        assert!(priority_excluded(&plain, &[title_only]).is_empty());
+        assert_eq!(
+            priority_excluded(&plain, &[title_only]),
+            [] as [crate::models::TagId; 0]
+        );
     }
 
     #[test]

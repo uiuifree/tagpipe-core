@@ -842,7 +842,10 @@ mod tests {
             vec![&field_id("title"), &field_id("job"), &field_id("body")]
         );
         assert!((role.attributions[1].confidence - 1.0).abs() < f64::EPSILON);
-        assert!(role.attributions[0].context_filters.is_empty());
+        assert_eq!(
+            role.attributions[0].context_filters,
+            [] as [crate::models::RuleId; 0]
+        );
 
         let venue = &result.assignments[1];
         assert_eq!(venue.axis.0, "venue");
@@ -927,7 +930,7 @@ mod tests {
         let result = pipeline.process(job);
         assert_eq!(result.raw.external_id, "J001");
         assert_eq!(result.pipeline_version, pipeline.version());
-        assert!(result.unmatched.is_empty());
+        assert_eq!(result.unmatched, [] as [String; 0]);
     }
 
     // ---- 文脈フィルタ ----
@@ -1542,7 +1545,7 @@ mod tests {
     fn unmatched_is_empty_when_axis_assigned_or_flag_off() {
         // sample_dicts の軸は collect_unmatched: false → 常に空
         let result = pipeline().process(raw_job("職員を募集", None, None, ""));
-        assert!(result.unmatched.is_empty());
+        assert_eq!(result.unmatched, [] as [String; 0]);
     }
 
     #[test]
