@@ -1,8 +1,8 @@
 //! daachorse オートマトン構築の内部共通ヘルパー。
 //!
 //! normalize(置換テーブル)と extract(辞書マッチ)の双方から使う。
-//! 構築失敗(パターン重複・空パターン等)は辞書構成の問題として
-//! [`DictionaryError::Validation`] に写像する。
+//! パターンの重複・空は呼び出し側が検証してから渡す。構築失敗(規模の上限超え等)は
+//! 辞書構成の問題として [`DictionaryError::Validation`] に写像する。
 
 use crate::error::DictionaryError;
 use daachorse::{CharwiseDoubleArrayAhoCorasick, CharwiseDoubleArrayAhoCorasickBuilder, MatchKind};
@@ -28,7 +28,12 @@ fn build(
     CharwiseDoubleArrayAhoCorasickBuilder::new()
         .match_kind(kind)
         .build_with_values(patvals)
-        .map_err(|e| DictionaryError::Validation(format!("オートマトン構築に失敗: {e}")))
+        .map_err(build_error)
+}
+
+/// daachorse の構築エラーを辞書構成の検証エラーに写す。
+fn build_error(e: impl std::fmt::Display) -> DictionaryError {
+    DictionaryError::Validation(format!("オートマトン構築に失敗: {e}"))
 }
 
 /// usize インデックス → u32 パターン値の変換。
@@ -77,10 +82,9 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_patterns_are_rejected_as_validation_error() {
-        let result = build_leftmost_longest(vec![("a".to_string(), 0), ("a".to_string(), 1)]);
-        assert!(matches!(&result, Err(DictionaryError::Validation(_))));
-        let message = result.err().map(|e| e.to_string()).unwrap_or_default();
-        assert!(message.contains("オートマトン構築に失敗"));
+    fn build_error_is_a_validation_error_with_context() {
+        let err = build_error("scale");
+        assert!(matches!(&err, DictionaryError::Validation(_)));
+        assert!(err.to_string().contains("オートマトン構築に失敗: scale"));
     }
 }
