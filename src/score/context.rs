@@ -170,11 +170,11 @@ pub(crate) fn expand_span_by_chars(text: &str, span: (usize, usize), n: usize) -
         .char_indices()
         .rev()
         .nth(n - 1)
-        .map_or_else(|| 0, |(index, _)| index);
+        .map_or(0, |(index, _)| index);
     let end = text[span.1..]
         .char_indices()
         .nth(n)
-        .map_or_else(|| text.len(), |(index, _)| span.1 + index);
+        .map_or(text.len(), |(index, _)| span.1 + index);
     (start, end)
 }
 
